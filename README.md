@@ -4,6 +4,9 @@ Turns lists of YouTube links into tagged MP3s with cover art and synced lyrics.
 
 ![The list, the lyrics editor and the settings](docs/preview.png)
 
+**[Download the Android app, version 1.2](yt-to-mp3-1.2.apk)** (26 MB, Android 8 or newer, 64-bit). How to install it is in the
+[app’s README](yt-to-mp3-android#install).
+
 | Folder | Contents |
 |---|---|
 | [`yt-to-mp3-android`](yt-to-mp3-android) | The Android app, version 1.2. This is the current one. |

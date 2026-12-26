@@ -3,6 +3,8 @@
 *.keystore
 *.jks
 *.apk
+# The finished app for download
+!/yt-to-mp3-*.apk
 *.zip
 __pycache__/
 .venv/
