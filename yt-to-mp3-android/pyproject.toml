@@ -1,0 +1,8 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["app/src/main/python", "app/src/debug/python"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = ["app/src/main/python", "app/src/debug/python"]

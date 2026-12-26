@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
+<title>YT to MP3</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="sleeve">
+  <div class="top">
+    <h1>YT to MP3</h1>
+    <button type="button" id="open-settings" class="icon" aria-label="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+    </button>
+  </div>
+  <h2 id="headline">Starting…</h2>
+  <p id="counts"></p>
+  <div class="tools">
+    <button type="button" id="open-folder" hidden>Open folder</button>
+    <button type="button" id="retry-all" hidden>Retry failed</button>
+    <button type="button" id="clear" hidden>Clear list</button>
+  </div>
+</header>
+
+<main>
+  <p id="offline" class="notice" role="status" hidden>No internet connection. Songs wait, and continue by themselves once the phone is online.</p>
+  <section id="broken" class="notice" role="alert" hidden>
+    <h3>Part of this app doesn’t run on this phone</h3>
+    <ul></ul>
+    <button type="button" id="check-again">Check again</button>
+  </section>
+
+  <section id="empty" hidden>
+    <div class="slot">
+      <!-- Shown on the page while the list is empty, later in the "Add links" sheet. -->
+      <form id="add-form">
+        <label for="links">YouTube links, one per line</label>
+        <textarea id="links" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" inputmode="url"
+          placeholder="https://www.youtube.com/watch?v=…&#10;https://youtu.be/…"></textarea>
+        <div id="add-report" role="status"></div>
+        <div class="buttons">
+          <button type="submit" id="add-typed">Add to list</button>
+          <button type="button" id="paste" class="primary">Paste</button>
+        </div>
+      </form>
+    </div>
+    <p class="tip"><b>Without copying links:</b> in the YouTube app, tap Share, then YT to MP3. The song is added here and you stay in YouTube.</p>
+  </section>
+
+  <ol id="tracks"></ol>
+  <p id="hint" hidden>Tap a song to change its title or artist, or its badge to see and change the lyrics.</p>
+</main>
+
+<div id="bar" hidden>
+  <div id="overall" role="progressbar" aria-label="All songs" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+  <div class="buttons">
+    <button type="button" id="open-add">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add links
+    </button>
+    <button type="button" id="start" class="primary" hidden></button>
+    <p id="running" hidden></p>
+  </div>
+</div>
+
+<template id="track-row">
+  <li class="track">
+    <button type="button" class="open">
+      <span class="number"></span>
+      <span class="cover"><img alt="" hidden></span>
+      <span class="names">
+        <span class="title"></span>
+        <span class="artist"></span>
+        <span class="state"></span>
+      </span>
+    </button>
+    <button type="button" class="lyrics"><span class="badge"><b></b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span></button>
+    <button type="button" class="action"></button>
+  </li>
+</template>
+
+<dialog id="add-sheet" aria-labelledby="add-title">
+  <div class="sheet-top"><h2 id="add-title" tabindex="-1" autofocus>Add links</h2><button type="button" class="icon close" aria-label="Close"></button></div>
+  <div class="slot"></div>
+</dialog>
+
+<dialog id="song-sheet" aria-labelledby="song-heading">
+  <form method="dialog">
+    <div class="sheet-top"><h2 id="song-heading" tabindex="-1" autofocus></h2><button type="button" class="icon close" aria-label="Close"></button></div>
+    <div class="song">
+      <span class="cover"><img alt="" hidden></span>
+      <div>
+        <p class="state"></p>
+        <p class="file"></p>
+        <button type="button" class="action"></button>
+      </div>
+    </div>
+    <details><summary>What yt-dlp said</summary><p></p></details>
+    <div class="fields">
+      <label for="song-title">Title</label>
+      <input id="song-title" autocomplete="off" spellcheck="false" enterkeyhint="done">
+      <label for="song-artist">Artist</label>
+      <input id="song-artist" autocomplete="off" spellcheck="false" enterkeyhint="done">
+      <button type="button" class="link" id="swap"></button>
+    </div>
+    <p class="links"><a id="on-youtube" target="_blank" rel="noreferrer">Open on YouTube</a><button type="button" class="link" id="remove">Remove from list</button></p>
+    <div class="buttons"><button type="submit" class="primary" id="save-names">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="lyrics-sheet" aria-labelledby="lyrics-heading">
+  <form method="dialog">
+    <div class="sheet-top"><h2 id="lyrics-heading" tabindex="-1" autofocus>Lyrics</h2><button type="button" class="icon close" aria-label="Close"></button></div>
+    <p class="song-name"></p>
+    <p class="source"><span class="badge"><b></b></span> <span class="small note"></span></p>
+    <div class="buttons">
+      <button type="button" id="search-lyrics">Search</button>
+      <button type="button" id="paste-lyrics">Paste</button>
+      <button type="button" id="open-lyrics-file">Open file</button>
+    </div>
+    <div class="field-top"><label for="lyrics-text">Text</label><output class="small" for="lyrics-text"></output></div>
+    <textarea id="lyrics-text" spellcheck="false" autocomplete="off" placeholder="[00:12.50]First line&#10;[00:16.20]Second line"></textarea>
+    <div class="buttons">
+      <button type="button" id="no-lyrics"></button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Not inside the sheet: some versions of Android's WebView close a sheet when no file is chosen in it. -->
+<input type="file" id="lyrics-file" hidden>
+
+<dialog id="settings-sheet" aria-labelledby="settings-title">
+  <div class="sheet-top"><h2 id="settings-title" tabindex="-1" autofocus>Settings</h2><button type="button" class="icon close" aria-label="Close"></button></div>
+  <fieldset id="bitrates">
+    <legend>MP3 quality, in kbps</legend>
+    <div class="choices"></div>
+  </fieldset>
+  <div>
+    <label for="folder">Save to this folder in Music</label>
+    <input id="folder" autocomplete="off" spellcheck="false" enterkeyhint="done">
+    <p class="problem" id="folder-problem" role="alert" hidden></p>
+  </div>
+  <div class="switches">
+    <label><span>Auto-embed synced lyrics</span><input type="checkbox" role="switch" id="lyrics"></label>
+    <label><span>Use YouTube’s automatic captions if there are no better lyrics</span><input type="checkbox" role="switch" id="auto_captions"></label>
+    <label><span>Clean up titles, such as “(Official Video)”</span><input type="checkbox" role="switch" id="clean_titles"></label>
+    <label><span>Crop cover art to a square</span><input type="checkbox" role="switch" id="square_covers"></label>
+  </div>
+  <p class="small" id="settings-note" hidden>Changes apply to songs that haven’t started yet.</p>
+  <div class="update">
+    <p><b id="ytdlp-version"></b><span class="small">It reads YouTube, so it needs updates when YouTube changes. The app looks for one when you open it.</span></p>
+    <button type="button" id="update-ytdlp">Update</button>
+    <p class="small" id="ytdlp-message" role="status"></p>
+  </div>
+  <p class="small" id="versions"></p>
+</dialog>
+
+<dialog id="clear-sheet" aria-labelledby="clear-title">
+  <form method="dialog">
+    <h2 id="clear-title" tabindex="-1" autofocus>Clear the list?</h2>
+    <p id="clear-text"></p>
+    <div class="buttons">
+      <button type="button" class="close">Keep it</button>
+      <button type="submit" class="primary">Clear list</button>
+    </div>
+  </form>
+</dialog>
+
+<p id="toast" role="status"></p>
+
+</body>
+</html>

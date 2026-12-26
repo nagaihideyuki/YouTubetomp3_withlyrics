@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT to MP3</string>
+
+    <string name="channel_progress">Progress while converting</string>
+    <string name="channel_finished">Finished songs</string>
+    <string name="converting">Converting to MP3</string>
+    <string name="progress">%1$d of %2$d done</string>
+    <string name="waiting_for_internet">Waiting for the internet</string>
+    <string name="open_app">Tap to see the list.</string>
+    <plurals name="ready">
+        <item quantity="one">%d song is ready</item>
+        <item quantity="other">%d songs are ready</item>
+    </plurals>
+    <plurals name="failed">
+        <item quantity="one">%d song failed</item>
+        <item quantity="other">%d songs failed</item>
+    </plurals>
+
+    <plurals name="shared">
+        <item quantity="one">Added. %d song waits to be converted.</item>
+        <item quantity="other">Added. %d songs wait to be converted.</item>
+    </plurals>
+    <string name="already_listed">Already in the list</string>
+    <string name="no_link">There was no link in it</string>
+
+    <string name="no_player">No music player found on this phone</string>
+    <string name="song_gone">This MP3 is no longer in its folder</string>
+    <string name="no_file_manager">Your songs are in %s. Open it with a file manager.</string>
+    <string name="no_file_chooser">No app found to choose a file with</string>
+    <string name="no_browser">No app found to open this link</string>
+    <string name="storage_denied">Android didn’t allow saving to the Music folder. Allow “Storage” for this app in Android’s settings, then try again.</string>
+</resources>

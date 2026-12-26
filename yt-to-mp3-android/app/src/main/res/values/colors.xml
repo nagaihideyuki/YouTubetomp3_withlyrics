@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same colours as at the top of assets/page/app.css. -->
+<resources>
+    <color name="sleeve">#1740C4</color>
+    <color name="page">#FFFFFF</color>
+    <color name="icon_background">#1740C4</color>
+</resources>

@@ -1,0 +1,18 @@
+# The signing key and its password. Never publish them.
+*.keystore
+*.jks
+signing.properties
+local.properties
+
+# Made by native/build.sh and Gradle
+app/src/main/jniLibs/
+native/build/
+build/
+.gradle/
+.kotlin/
+
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.apk

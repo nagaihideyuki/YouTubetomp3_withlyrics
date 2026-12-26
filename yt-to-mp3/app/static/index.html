@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>YouTube to MP3</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+
+<section class="sleeve" aria-labelledby="app-name">
+  <h1 id="app-name">YouTube to MP3</h1>
+
+  <form id="add-form">
+    <label for="links">Paste YouTube links, one per line</label>
+    <textarea id="links" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" autofocus
+      placeholder="https://www.youtube.com/watch?v=…&#10;https://youtu.be/…"></textarea>
+    <button id="add" type="submit">Add to queue</button>
+    <div id="add-report" role="status"></div>
+  </form>
+
+  <div class="settings">
+    <fieldset id="bitrates">
+      <legend>MP3 quality, in kbps</legend>
+      <div class="choices"></div>
+    </fieldset>
+
+    <div class="folder">
+      <span class="label" id="folder-label">Save to</span>
+      <output id="folder" aria-labelledby="folder-label"></output>
+      <div class="folder-buttons">
+        <button type="button" id="change-folder">Change folder</button>
+        <button type="button" id="open-folder">Open folder</button>
+      </div>
+    </div>
+
+    <div class="checks">
+      <label><input type="checkbox" id="clean_titles"> Clean up titles, such as “(Official Video)”</label>
+      <label><input type="checkbox" id="square_covers"> Crop cover art to a square</label>
+    </div>
+    <p id="settings-note" hidden>Changes apply to tracks that haven’t started yet.</p>
+  </div>
+
+  <footer>
+    <p id="versions"></p>
+    <div id="ytdlp-old" hidden>
+      <p></p>
+      <div class="command"><code></code><button type="button" class="copy">Copy</button></div>
+    </div>
+  </footer>
+</section>
+
+<main class="queue">
+  <p id="offline" role="alert" hidden>The app isn’t responding. Check that its terminal window is still open. This page reconnects by itself.</p>
+
+  <section id="setup" aria-labelledby="setup-title" hidden>
+    <h2 id="setup-title">Finish setup first</h2>
+    <p>Something this app needs is missing. You can add links now, and they’ll be read once this is fixed.</p>
+    <ul id="missing"></ul>
+    <button type="button" class="primary" id="check-again">Check again</button>
+    <p class="hint">Installed it, but it’s still listed here? Close the app’s terminal window and start the app again.</p>
+  </section>
+
+  <header>
+    <h2 id="headline">Nothing queued yet</h2>
+    <p id="counts">Paste YouTube links and they show up here, numbered in order.</p>
+    <div id="overall" role="progressbar" aria-label="Whole queue" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+    <div class="toolbar">
+      <button type="button" class="primary" id="start" disabled>Convert</button>
+      <button type="button" id="download-all" disabled>Download All MP3s</button>
+      <button type="button" id="retry-all" disabled>Retry Failed</button>
+      <button type="button" id="clear" disabled>Clear Queue</button>
+    </div>
+    <p class="hint" id="queue-hint" hidden></p>
+  </header>
+
+  <ol id="tracks"></ol>
+  <div id="blank" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i></div>
+</main>
+
+<template id="track-row">
+  <li class="track">
+    <span class="number" aria-hidden="true"></span>
+    <a class="cover" target="_blank" rel="noreferrer" title="Open on YouTube"><img alt="Open on YouTube" hidden></a>
+    <div class="names">
+      <input class="title" aria-label="Title" autocomplete="off" spellcheck="false">
+      <div class="second-line">
+        <input class="artist" aria-label="Artist" placeholder="Artist" autocomplete="off" spellcheck="false">
+        <button type="button" class="swap"></button>
+      </div>
+      <span class="unnamed"></span>
+      <p class="problem" hidden></p>
+      <details hidden><summary>Details</summary><p></p></details>
+    </div>
+    <div class="status"><span class="state"></span><span class="facts"></span></div>
+    <div class="actions">
+      <button type="button" class="download">Download MP3</button>
+      <button type="button" class="retry">Retry</button>
+    </div>
+    <button type="button" class="remove" aria-label="Remove from queue" title="Remove from queue">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </li>
+</template>
+
+<template id="missing-tool">
+  <li><h3></h3><p></p><div class="fixes"></div></li>
+</template>
+
+<dialog id="folder-dialog" aria-labelledby="folder-title">
+  <form method="dialog">
+    <h2 id="folder-title">Save MP3s to</h2>
+    <label for="folder-path">Folder</label>
+    <input id="folder-path" autocomplete="off" spellcheck="false">
+    <ul id="folder-list"></ul>
+    <p class="problem" id="folder-problem" role="alert" hidden></p>
+    <p class="hint">Pick a folder, or type a new one and it’ll be created.</p>
+    <div class="dialog-buttons">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="primary" id="folder-save">Save here</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="clear-dialog" aria-labelledby="clear-title">
+  <form method="dialog">
+    <h2 id="clear-title">Clear the queue?</h2>
+    <p id="clear-text"></p>
+    <div class="dialog-buttons">
+      <button type="button" class="cancel">Keep them</button>
+      <button type="submit" class="primary" id="clear-yes">Clear Queue</button>
+    </div>
+  </form>
+</dialog>
+
+<p id="toast" role="status"></p>
+
+</body>
+</html>

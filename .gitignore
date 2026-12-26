@@ -1,0 +1,8 @@
+.env
+.env.*
+*.keystore
+*.jks
+*.apk
+*.zip
+__pycache__/
+.venv/
