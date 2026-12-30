@@ -1,5 +1,6 @@
 """Finding lyrics: the right song, in the right length, from the best source."""
 
+import http.client
 import json
 import time
 
@@ -10,11 +11,17 @@ from converter.downloader import TrackError
 from converter.lrclib import Lrclib, LrclibError
 from converter.lyrics import Kind, LyricsFinder
 from converter.names import Names
+from converter.websites import LyricsOvh, NetEase
 
 from .fake_youtube import lyrics
 
-TIMES = "[00:01.00]One\n[00:02.00]Two"
+TIMES = "[00:01.00]The first line\n[00:02.00]The second line"
 ASIAN = "[00:01.00]一行目\n[00:02.00]二行目"
+WORDS = "The first line of the song\nThe second line of the song"
+
+
+def timed(words: str) -> str:
+    return f"[00:01.00]{words}\n[00:02.00]{words} again"
 
 
 @pytest.fixture
@@ -37,7 +44,10 @@ def find(client, youtube):
             return captions[by_machine]
 
         names = [Names(title, artist), *([Names(*also_called)] if also_called else [])]
-        return LyricsFinder(client).find(names, seconds, get_captions, automatic)
+        websites = {Kind.OVH: LyricsOvh("9.9"), Kind.NETEASE: NetEase("9.9")}
+        for kind, website in websites.items():
+            website.address = f"{youtube.url}/{kind}"
+        return LyricsFinder(client, websites).find(names, seconds, get_captions, automatic)
 
     return find
 
@@ -62,12 +72,12 @@ def test_otherwise_the_closest_length_wins(find, youtube):
         "Song",
         "Singer",
         200,
-        lyrics("Song", "Singer", "[00:01.00]far", seconds=205),
-        lyrics("Song", "Singer", "[00:01.00]close", seconds=197),
-        lyrics("Song", "Singer", plain="without times", seconds=200.5),
-        lyrics("Song", "Singer", "[00:01.00]other length", seconds=206),
+        lyrics("Song", "Singer", timed("far"), seconds=205),
+        lyrics("Song", "Singer", timed("close"), seconds=197),
+        lyrics("Song", "Singer", plain=WORDS, seconds=200.5),
+        lyrics("Song", "Singer", timed("other length"), seconds=206),
     )
-    assert (found.kind, found.text) == (Kind.LRCLIB, "[00:01.00]close")
+    assert (found.kind, found.text) == (Kind.LRCLIB, timed("close"))
     assert found.note.endswith("This MP3 is 3 seconds longer, so check the timing.")
     assert questions(youtube) == ["get", "search"]
 
@@ -78,10 +88,10 @@ def test_exact_names_win_over_similar_ones(find, title, artist):
         "Song",
         "Singer",
         200,
-        lyrics(title, artist, "[00:01.00]with a guest", seconds=203),
-        lyrics("Song", "Singer", "[00:01.00]alone", seconds=204),
+        lyrics(title, artist, timed("with a guest"), seconds=203),
+        lyrics("Song", "Singer", timed("alone"), seconds=204),
     )
-    assert found.text == "[00:01.00]alone"
+    assert found.text == timed("alone")
 
 
 @pytest.mark.parametrize(
@@ -94,21 +104,21 @@ def test_exact_names_win_over_similar_ones(find, title, artist):
 )
 def test_times_that_cannot_fit_are_left_out(find, version):
     found = find("Song", "Singer", 200, version)
-    assert (found.kind, found.text.splitlines()[:2]) == (Kind.PLAIN, ["One", "Two"])
+    assert (found.kind, found.text.splitlines()[:2]) == (Kind.PLAIN, ["The first line", "The second line"])
     assert "don’t fit this one (3:20)" in found.note
 
 
 def test_a_live_recording_gets_live_lyrics(find):
-    studio = lyrics("Song", "Singer", "[00:01.00]studio", seconds=200)
-    live = lyrics("Song (Live)", "Singer", "[00:01.00]live", seconds=203)
-    assert find("Song (Live in Tokyo)", "Singer", 200, studio, live).text == "[00:01.00]live"
+    studio = lyrics("Song", "Singer", timed("studio"), seconds=200)
+    live = lyrics("Song (Live)", "Singer", timed("live"), seconds=203)
+    assert find("Song (Live in Tokyo)", "Singer", 200, studio, live).text == timed("live")
 
 
 def test_japanese_songs_get_japanese_lyrics(find):
-    transcribed = lyrics("歌", "歌手", "[00:01.00]ichigyoume", seconds=200)
+    transcribed = lyrics("歌", "歌手", timed("ichigyoume"), seconds=200)
     original = lyrics("歌", "歌手", ASIAN, seconds=203)
     assert find("歌", "歌手", 200, transcribed, original).text == ASIAN
-    assert find("歌", "歌手", 200, transcribed).text == "[00:01.00]ichigyoume"
+    assert find("歌", "歌手", 200, transcribed).text == timed("ichigyoume")
 
 
 @pytest.mark.parametrize(
@@ -139,40 +149,136 @@ def test_names_on_youtube_and_on_lrclib_differ(find, title, artist, listed_title
 def test_another_song_is_never_taken(find, title, artist):
     found = find("Song", "Singer", 200, lyrics(title, artist, TIMES, "One", seconds=200))
     assert (found.kind, found.text) == (Kind.NONE, "")
-    assert found.note.startswith("LRCLIB doesn’t have this song")
+    assert "don’t have this song" in found.note
 
 
 def test_the_users_names_come_first_and_youtubes_after(find):
-    mine = lyrics("Mine", "Me", "[00:01.00]mine", seconds=200)
-    theirs = lyrics("Theirs", "Them", "[00:01.00]theirs", seconds=200)
-    assert find("Mine", "Me", 200, mine, theirs, also_called=("Theirs", "Them")).text == "[00:01.00]mine"
-    assert find("Typo", "Me", 200, mine, theirs, also_called=("Theirs", "Them")).text == "[00:01.00]theirs"
+    mine = lyrics("Mine", "Me", timed("mine"), seconds=200)
+    theirs = lyrics("Theirs", "Them", timed("theirs"), seconds=200)
+    assert find("Mine", "Me", 200, mine, theirs, also_called=("Theirs", "Them")).text == timed("mine")
+    assert find("Typo", "Me", 200, mine, theirs, also_called=("Theirs", "Them")).text == timed("theirs")
 
 
-def test_instrumental(find):
+def test_instrumental(find, youtube):
     found = find("Song", "Singer", 200, lyrics("Song", "Singer", seconds=200, instrumental=True))
     assert (found.kind, found.note) == (Kind.NONE, "LRCLIB lists this song as instrumental.")
     # An instrumental version of a song with words doesn't get them either.
     found = find("Song (Instrumental)", "Singer", 200, lyrics("Song", "Singer", TIMES, "One", seconds=200))
-    assert found.kind == Kind.NONE
+    assert (found.kind, found.note) == (Kind.NONE, "This is an instrumental version, going by its title.")
+    assert youtube.website_requests == []  # the other websites would only have the words of another version
 
 
 # --- Captions and plain words -----------------------------------------------------------
 
 
 def test_captions_are_second_choice_and_plain_words_third(find):
-    timed, plain = lyrics("Song", "Singer", TIMES, seconds=200), lyrics("Song", "Singer", plain="words", seconds=200)
+    synced, plain = lyrics("Song", "Singer", TIMES, seconds=200), lyrics("Song", "Singer", plain=WORDS, seconds=200)
     written = ("[00:01.00]caption", "")
-    assert find("Song", "Singer", 200, timed, captions=written).kind == Kind.LRCLIB
+    assert find("Song", "Singer", 200, synced, captions=written).kind == Kind.LRCLIB
     assert find("Song", "Singer", 200, plain, captions=written).kind == Kind.YOUTUBE
     assert find("Song", "Singer", 200, plain, captions=("", "")).kind == Kind.PLAIN
     assert find("Song", "Singer", 200, plain, captions=None).kind == Kind.PLAIN  # YouTube refused
     assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.NONE
 
 
-def test_none_is_not_the_same_as_no_answer(find):
-    assert "no captions known to be in the song’s language" in find("Song", "Singer", 200, captions=("", "")).note
-    assert "loading the video’s captions failed" in find("Song", "Singer", 200, captions=None).note
+def test_plain_words_from_lrclib_never_have_times(find):
+    """Some of them do on LRCLIB. A player would scroll through the song by them, at the wrong speed."""
+    plain = "The first one is missing\n[00:02.00]Two\n[00:03.00]Three"
+    found = find("Song", "Singer", 200, lyrics("Song", "Singer", TIMES, plain, seconds=250))
+    assert (found.kind, found.text) == (Kind.PLAIN, "The first one is missing\nTwo\nThree")
+
+
+@pytest.mark.parametrize("plain", ["", "[Instrumental]", "No lyrics found", "sha256:a681305ff19a71b95e63dab8752659a"])
+def test_what_is_no_lyrics_on_lrclib_either(find, youtube, plain):
+    """Anyone can add to LRCLIB, so it also has notices and junk."""
+    junk = lyrics("Song", "Singer", "[00:05.22]sha256:a681305ff19a71b95e63dab8752659afc5ba7aa9", plain, seconds=200)
+    assert find("Song", "Singer", 200, junk).kind == Kind.NONE
+    assert find("Song", "Singer", 200, junk, lyrics("Song", "Singer", TIMES, seconds=203)).kind == Kind.LRCLIB
+    youtube.websites["ovh"] = [lyrics("Song", "Singer", plain=WORDS)]
+    assert find("Song", "Singer", 200, junk).kind == Kind.OVH
+
+
+# --- Other websites -------------------------------------------------------------------
+
+
+def test_other_websites_are_the_last_choice(find, youtube):
+    youtube.websites = {
+        "ovh": [lyrics("Song", "Singer", plain=WORDS + " from ovh")],
+        "netease": [lyrics("Song", "Singer", f"[00:01.00]{WORDS} from NetEase", seconds=200)],
+    }
+    captions = ("[00:01.00]caption", "")
+    assert find("Song", "Singer", 200, lyrics("Song", "Singer", TIMES, seconds=200)).kind == Kind.LRCLIB
+    assert find("Song", "Singer", 200, captions=captions).kind == Kind.YOUTUBE
+    assert find("Song", "Singer", 200, lyrics("Song", "Singer", plain=WORDS, seconds=200)).kind == Kind.PLAIN
+    assert youtube.website_requests == []
+
+    found = find("Song", "Singer", 200, captions=("", ""))
+    assert (found.kind, found.text) == (Kind.OVH, WORDS + " from ovh")
+    assert {website for _, website, _, _ in youtube.website_requests} == {"ovh"}
+    youtube.websites["ovh"] = []
+    found = find("Song", "Singer", 200, captions=("", ""))
+    assert (found.kind, found.text) == (Kind.NETEASE, WORDS + " from NetEase")
+    youtube.websites["netease"] = []
+    assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.NONE
+
+
+def test_songs_with_similar_titles_are_not_taken_from_ovh(find, youtube):
+    """It looks on LRCLIB too, but answers with any song whose title contains the wanted one."""
+    youtube.websites["ovh"] = [lyrics("Song", "Singer", plain=WORDS.replace("\n", "\n\n"))]
+    other = lyrics("Square Song", "Singer", TIMES, WORDS, seconds=200)
+    assert find("Song", "Singer", 200, other, captions=("", "")).kind == Kind.NONE
+    youtube.websites["netease"] = [lyrics("Song", "Singer", timed("The words of the right song"), seconds=200)]
+    assert find("Song", "Singer", 200, other, captions=("", "")).kind == Kind.NETEASE
+    # The right title is enough, even if the artist is called a little differently.
+    same = lyrics("Song", "Singer Kim", TIMES, WORDS, seconds=200)
+    assert find("Song", "Singer", 200, same, captions=("", "")).kind == Kind.OVH
+
+
+def test_a_name_in_quotes_is_looked_for_first(find, youtube):
+    find("BTS (방탄소년단) 'Song' Official MV", "HYBE LABELS", 200)
+    assert [path for _, website, path, _ in youtube.website_requests if website == "ovh"][1] == "v1/BTS/Song"
+
+
+@pytest.mark.parametrize(
+    ("refusal", "captions", "trouble", "note"),
+    [
+        (
+            None,
+            ("", ""),
+            [],
+            "LRCLIB, lyrics.ovh and NetEase don’t have this song, "
+            "and YouTube has no captions known to be in its language.",
+        ),
+        (None, None, [], "YouTube didn’t answer. The others don’t have this song. Tap Search to try again."),
+        (
+            None,
+            ("", ""),
+            ["ovh", "netease"],
+            "lyrics.ovh and NetEase didn’t answer. The others don’t have this song. Tap Search to try again.",
+        ),
+        (
+            (500, {}),
+            None,
+            ["ovh", "netease"],
+            "LRCLIB, YouTube, lyrics.ovh and NetEase didn’t answer. Tap Search to try again.",
+        ),
+    ],
+)
+def test_none_is_not_the_same_as_no_answer(find, youtube, refusal, captions, trouble, note):
+    youtube.lyrics_refusal = refusal
+    youtube.website_trouble = dict.fromkeys(trouble, "refuses")
+    found = find("Song", "Singer", 200, captions=captions)
+    assert (found.kind, found.note) == (Kind.NONE, note)
+
+
+def test_the_note_says_if_there_may_be_better_ones(find, youtube):
+    youtube.websites["netease"] = [lyrics("Song", "Singer", f"[00:01.00]{WORDS}", seconds=200)]
+    youtube.website_trouble["ovh"] = "refuses"  # that is no reason to stop
+    found = find("Song", "Singer", 200, captions=("", ""))
+    assert (found.kind, found.note) == (Kind.NETEASE, "NetEase lists it as “Song” by Singer.")
+    youtube.lyrics_refusal = (500, {})
+    found = find("Song", "Singer", 200, captions=("", ""))
+    assert found.note.endswith("by Singer. LRCLIB, which has lyrics with times, didn’t answer.")
 
 
 def test_automatic_captions_only_if_wanted(find):
@@ -206,7 +312,7 @@ def test_requests_say_who_asks_and_keep_a_pause(find, youtube, monkeypatch):
 def test_lrclib_is_out_of_order(find, youtube, refusal):
     youtube.lyrics_refusal = refusal
     found = find("Song", "Singer", 200, lyrics("Song", "Singer", TIMES, seconds=200))
-    assert (found.kind, found.note) == (Kind.NONE, "LRCLIB didn’t answer. Tap Search to try again.")
+    assert (found.kind, found.note[:33]) == (Kind.NONE, "LRCLIB and YouTube didn’t answer.")
     found = find("Song", "Singer", 200, captions=("[00:01.00]caption", ""))
     assert (found.kind, found.note) == (Kind.YOUTUBE, "From the video’s captions, because LRCLIB didn’t answer.")
 
@@ -241,6 +347,9 @@ def test_nonsense_and_silence_are_errors_too(client, youtube, monkeypatch):
     monkeypatch.setattr(youtube, "_answer_about_lyrics", lambda *_: "not what was asked for")
     assert client.get("Song", "Singer", 200) is None
     monkeypatch.setattr(json, "load", lambda _: json.loads("<html>"))
+    with pytest.raises(LrclibError):
+        client.get("Song", "Singer", 200)
+    monkeypatch.setattr(json, "load", lambda _: (_ for _ in ()).throw(http.client.IncompleteRead(b"[")))
     with pytest.raises(LrclibError):
         client.get("Song", "Singer", 200)
     monkeypatch.undo()

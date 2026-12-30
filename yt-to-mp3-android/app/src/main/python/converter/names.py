@@ -164,10 +164,7 @@ def essentials(names: Names) -> list[Names]:
     those give two answers.
     """
     titles = _languages(_without_additions(names.title))
-    artists = [
-        _TOGETHER.split(_GUESTS.split(artist, maxsplit=1)[0], maxsplit=1)[0].strip() or names.artist
-        for artist in _languages(_GUESTS_ONLY.sub("", names.artist))
-    ]
+    artists = [_main_artist(artist) or names.artist for artist in _languages(_GUESTS_ONLY.sub("", names.artist))]
     if _RUN_TOGETHER.fullmatch(artists[0]):
         artists.append(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", artists[0]))
     count = max(len(titles), len(artists))
@@ -209,6 +206,13 @@ def _without_additions(title: str) -> str:
             break
         title = shorter
     return _unquote(title)
+
+
+def _main_artist(artist: str) -> str:
+    """ "Vaundy / Cory Wong" is "Vaundy". But "AC/DC" and "K/DA" are whole names."""
+    if not re.match(r"[a-z]{1,2}/[a-z]", artist, re.I):
+        artist = _GUESTS.split(artist, maxsplit=1)[0]
+    return _TOGETHER.split(artist, maxsplit=1)[0].strip()
 
 
 def _languages(name: str) -> list[str]:

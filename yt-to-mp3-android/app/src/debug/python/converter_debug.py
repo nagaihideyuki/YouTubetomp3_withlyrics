@@ -1,4 +1,4 @@
-"""Only in the debug build: ask a fake YouTube and LRCLIB instead of the real ones, or reach those through a proxy.
+"""Only in the debug build: ask fake websites instead of YouTube and the others, or reach those through a proxy.
 
 The fake ones are in tests/fake_youtube.py.
 """
@@ -14,6 +14,8 @@ from typing import Any
 def use_fake_youtube(app: Any, url: str) -> None:
     """Make this app ask the server at `url` about every video and all lyrics."""
     app.lrclib.address = url
+    for name, website in app.websites.items():
+        website.address = f"{url}/{name}"
     create_real = app.downloader._ydl
 
     def create(yt_dlp: ModuleType, *args: Any, **options: Any) -> Any:

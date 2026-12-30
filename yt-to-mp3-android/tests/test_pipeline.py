@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
-from mutagen.id3 import ID3
+from mutagen.id3 import ID3, Encoding
 
 from converter import library
 
@@ -302,11 +302,95 @@ def test_trouble_with_lyrics_never_stops_a_song(rig, monkeypatch, trouble):
     assert rig.track(0)["lyrics"] == "none"
     assert ID3(rig.music / rig.track(0)["file"]).getall("APIC")
     expected = {
-        "LRCLIB is down": "LRCLIB didn’t answer",
-        "YouTube refuses the captions": "LRCLIB doesn’t have this song, and loading the video’s captions failed.",
+        "LRCLIB is down": "LRCLIB and YouTube didn’t answer.",
+        "YouTube refuses the captions": "YouTube didn’t answer. The others don’t have this song.",
         "an unexpected error": "Something unexpected went wrong. ZeroDivisionError",
     }
     assert rig.track(0)["lyrics_note"].startswith(expected[trouble])
+
+
+WORDS = {
+    "song0000001": "We have been no strangers\n\nYou know how it goes, my friend",
+    "song0000002": "沈むように　溶けてゆくように\n二人だけの空が広がる夜に",
+}
+
+
+def test_words_from_other_websites(rig):
+    rig.youtube.lyrics = [lyrics("Here Comes The Sun - Remastered 2009", "The Beatles", LRC)]
+    rig.youtube.websites["ovh"] = [
+        lyrics("Never Gonna Give You Up", "Rick Astley", plain=f"<i>{WORDS['song0000001']}</i>12Embed")
+    ]
+    timed = "[ar:YOASOBI]\n" + "\n".join(
+        f"[00:0{n}.00]{line}" for n, line in enumerate(WORDS["song0000002"].split("\n"))
+    )
+    rig.youtube.websites["netease"] = [lyrics("夜に駆ける", "YOASOBI", timed)]
+    convert(rig, "song0000001", "song0000002", "song0000003", "nothumb0001")
+    assert [(t["status"], t["lyrics"]) for t in rig.queue.describe()] == [
+        ("ready", "ovh"),
+        ("ready", "netease"),
+        ("ready", "lrclib"),
+        ("ready", "none"),
+    ]
+    for position, words in enumerate(WORDS.values()):
+        file = rig.music / rig.track(position)["file"]
+        [frame] = ID3(file).getall("USLT")
+        assert (frame.text, frame.encoding) == (words, Encoding.UTF8)
+        assert words.encode() in file.read_bytes()
+        assert not ID3(file).getall("SYLT")  # so a player shows plain text, and doesn't scroll by itself
+    assert lyrics_in(rig, 2) == (LRC, [("The first line", 500), ("The second line", 1250)])
+    assert lyrics_in(rig, 3) == ("", [])
+
+    # They are still known after a restart, and the user's own lyrics can take their place.
+    rig.close()
+    rig.open()
+    assert [t["lyrics"] for t in rig.queue.describe()] == ["ovh", "netease", "lrclib", "none"]
+    track_id = rig.track(0)["id"]
+    assert rig.call("lyrics", track_id=track_id) == {"result": WORDS["song0000001"]}
+    rig.call("save_lyrics", track_id=track_id, text=LRC)
+    assert (rig.track(0)["lyrics"], lyrics_in(rig)[1]) == (
+        "manual",
+        [("The first line", 500), ("The second line", 1250)],
+    )
+
+
+@pytest.mark.parametrize("trouble", ["refuses", "too much", "hangs", "drips", "nonsense"])
+def test_other_websites_never_hold_up_the_queue(rig, monkeypatch, trouble):
+    monkeypatch.setattr("converter.websites._SECONDS_PER_SONG", 0.5)
+    rig.youtube.lyrics = []
+    rig.youtube.website_trouble = {"ovh": trouble, "netease": trouble}
+    seconds_lost = []
+    look = rig.queue._look_for_lyrics
+
+    def measure(*args):
+        start = time.monotonic()
+        found = look(*args)
+        seconds_lost.append(time.monotonic() - start)
+        return found
+
+    monkeypatch.setattr(rig.queue, "_look_for_lyrics", measure)
+    convert(rig, "song0000001", "song0000002", "song0000003", "song0000004")
+    assert [(t["status"], t["lyrics"]) for t in rig.queue.describe()] == [("ready", "none")] * 4
+    assert max(seconds_lost[:2]) < 1.5
+    assert max(seconds_lost[2:]) < 0.4  # by now they are left alone
+    assert rig.track(3)["lyrics_note"].startswith("lyrics.ovh and NetEase didn’t answer.")
+
+    # A search by hand asks them again, and so does the queue after the phone was offline.
+    rig.youtube.website_trouble = {}
+    rig.youtube.websites["ovh"] = [lyrics("Never Gonna Give You Up", "Rick Astley", plain=WORDS["song0000001"])]
+    assert rig.call("find_lyrics", track_id=rig.track(0)["id"])["result"]["kind"] == "ovh"
+
+
+def test_after_a_pause_without_connection_all_websites_are_asked_again(rig):
+    rig.youtube.lyrics = []
+    rig.youtube.website_trouble = {"ovh": "too much"}
+    convert(rig, "song0000001")
+    assert rig.track(0)["lyrics"] == "none"
+    rig.youtube.website_trouble = {}
+    rig.youtube.websites["ovh"] = [lyrics("Never Gonna Give You Up", "Rick Astley", plain=WORDS["song0000001"])]
+    rig.app.set_online(False)
+    rig.app.set_online(True)
+    convert(rig, "song0000004")
+    assert rig.track(1)["lyrics"] == "ovh"
 
 
 def test_own_lyrics_before_converting(rig):

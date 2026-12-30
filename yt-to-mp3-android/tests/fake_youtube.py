@@ -3,11 +3,13 @@
 Only one step is faked: yt-dlp's "ask YouTube about this video". A small web server on this
 computer answers that question and serves the audio, thumbnails and captions. Choosing the
 format, downloading, converting, tagging and saving all run the real code. The same server
-also stands in for LRCLIB. The debug build of the app can use it too, see converter_debug.py.
+also stands in for LRCLIB and the other websites with lyrics. The debug build of the app can
+use it too, see converter_debug.py.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
@@ -102,6 +104,9 @@ class FakeYouTube:
         self.lyrics_requests: list[tuple[float, str, dict[str, str], str]] = []  # when, what, about what, by whom
         self.lyrics_refusal: tuple[int, dict[str, str]] | None = None  # LRCLIB answers this instead: status, headers
         self.captions_refused = False
+        self.websites: dict[str, list[dict[str, Any]]] = {"ovh": [], "netease": []}  # which songs the others have
+        self.website_requests: list[tuple[float, str, str, str]] = []  # when, which one, what, by whom
+        self.website_trouble: dict[str, str] = {}  # "refuses", "too much", "hangs", "drips" or "nonsense"
         self.seconds = seconds
         self._files = _make_media(media, seconds)
         self._server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
@@ -186,6 +191,32 @@ class FakeYouTube:
             and is_wanted(version, "q", "trackName", "artistName")
         ][:20]
 
+    def _answer_as_ovh(self, path: str) -> Any:
+        """What lyrics.ovh would answer, or None for "not found"."""
+        artist, title = (urllib.parse.unquote(part).casefold() for part in path.removeprefix("v1/").split("/"))
+        for song in self.websites["ovh"]:
+            if (song["artistName"].casefold(), song["trackName"].casefold()) == (artist, title):
+                return {"lyrics": song["plainLyrics"]}
+        return None
+
+    def _answer_as_netease(self, path: str) -> Any:
+        what, _, words = path.partition("?")
+        query = dict(urllib.parse.parse_qsl(words))
+        songs = self.websites["netease"]
+        if what == "api/song/lyric":
+            return {"lrc": {"version": 1, "lyric": songs[int(query["id"])]["syncedLyrics"] or ""}, "code": 200}
+        found = [
+            {
+                "id": number,
+                "name": song["trackName"],
+                "artists": [{"name": name} for name in song["artistName"].split(", ")],
+                "duration": 1000 * song["duration"],
+            }
+            for number, song in enumerate(songs)
+            if set(re.findall(r"\w+", query["s"].casefold())) & set(re.findall(r"\w+", song["trackName"].casefold()))
+        ]
+        return {"result": {"songs": found, "songCount": len(found)} if found else {"songCount": 0}, "code": 200}
+
     @staticmethod
     def _format(name: str, url: str, ext: str, acodec: str, abr: int, **more: Any) -> dict[str, Any]:
         return {"format_id": name, "url": url, "ext": ext, "acodec": acodec, "abr": abr, "vcodec": "none", **more}
@@ -203,6 +234,8 @@ class FakeYouTube:
                     self._send(json.dumps(answer).encode(), throttle=False)
                 elif state == "api":
                     self._send_lyrics(name)
+                elif state in fake.websites:
+                    self._send_words(state, name)
                 elif state == "captions" and not fake.captions_refused:
                     self._send(json.dumps(_make_captions(name)).encode(), throttle=False)
                 elif state == "forbidden":
@@ -225,6 +258,31 @@ class FakeYouTube:
                 for header, value in headers.items():
                     self.send_header(header, value)
                 self.end_headers()
+
+            def _send_words(self, website: str, path: str) -> None:
+                fake.website_requests.append((time.monotonic(), website, path, self.headers["User-Agent"]))
+                trouble = fake.website_trouble.get(website)
+                if trouble in ("refuses", "too much"):
+                    self.send_error(500 if trouble == "refuses" else 429)
+                elif trouble == "nonsense":
+                    self._send(b"<html>Please log in to this network</html>", throttle=False)
+                elif trouble:
+                    self._waste_time(drip=trouble == "drips")
+                elif (answer := getattr(fake, f"_answer_as_{website}")(path)) is None:
+                    self.send_error(404)
+                else:
+                    self._send(json.dumps(answer).encode(), throttle=False)
+
+            def _waste_time(self, drip: bool) -> None:
+                """Never finish the answer: say nothing at all, or a little again and again."""
+                with contextlib.suppress(OSError):  # until the app has had enough
+                    if drip:
+                        self.send_response(200)
+                        self.end_headers()
+                    for _ in range(50):
+                        time.sleep(0.1)
+                        if drip:
+                            self.wfile.write(b" ")
 
             def _send(self, body: bytes, throttle: bool) -> None:
                 self.send_response(200)

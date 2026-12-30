@@ -5,6 +5,7 @@ What it offers, and what it expects of apps: https://lrclib.net/docs
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import random
@@ -21,7 +22,7 @@ from .lrc import tidy
 log = logging.getLogger(__name__)
 
 _PAUSE_SECONDS = 0.3  # between two requests. LRCLIB asks for 0.2 to 0.5
-_TIMEOUT_SECONDS = 10
+_TIMEOUT_SECONDS = 8
 _LONGEST_WAIT_SECONDS = 15  # if LRCLIB wants a longer break, songs are saved without asking it
 
 
@@ -78,7 +79,8 @@ class Lrclib:
                     # so that many phones don't all return at the same moment.
                     pause = _seconds(error.headers.get("Retry-After")) * random.uniform(1, 1.3)
                     log.info("LRCLIB asks for a break of %.0f seconds", pause)
-                except (OSError, ValueError) as error:  # no connection, no answer in time, or not JSON
+                except (OSError, http.client.HTTPException, ValueError) as error:
+                    # No connection, no answer in time, only half of one, or no JSON.
                     raise LrclibError(str(error)) from error
                 finally:
                     self._next_request = time.monotonic() + pause

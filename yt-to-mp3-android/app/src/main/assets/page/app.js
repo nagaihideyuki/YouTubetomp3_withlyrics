@@ -232,7 +232,9 @@ const LYRICS = {
   unknown: "Lyrics",
   lrclib: "Synced (LRCLIB)",
   youtube: "Synced (YouTube)",
-  plain: "Plain Only",
+  plain: "Plain (LRCLIB)",
+  ovh: "Plain (lyrics.ovh)",
+  netease: "Plain (NetEase)",
   none: "No Lyrics",
   manual: "Manual",
 };

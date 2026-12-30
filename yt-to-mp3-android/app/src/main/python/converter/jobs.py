@@ -132,6 +132,7 @@ class Queue:
     def find_lyrics(self, track_id: str) -> dict[str, str]:
         """Look for lyrics again, for example after correcting the title. This only shows them to the user."""
         track = self.find(track_id)
+        self._lyrics_finder.look_again()
         track.found_lyrics = found = self._look_for_lyrics(track, track.seconds or 0)
         return {"kind": found.kind, "text": found.text, "note": found.note}
 
@@ -180,6 +181,8 @@ class Queue:
 
     def set_online(self, online: bool) -> None:
         """While the phone is offline, tracks wait instead of failing."""
+        if online:
+            self._lyrics_finder.look_again()  # it wasn't the websites' fault
         with self._changed:
             self._online = online
             self._notify()

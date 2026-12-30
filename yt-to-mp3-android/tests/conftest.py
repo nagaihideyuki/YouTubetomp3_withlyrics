@@ -73,7 +73,7 @@ class Rig(SimpleNamespace):
 
 @pytest.fixture
 def youtube(_shared_youtube: FakeYouTube, monkeypatch: pytest.MonkeyPatch) -> FakeYouTube:
-    """The fake YouTube and LRCLIB, as if nobody had used them yet."""
+    """The fake websites, as if nobody had used them yet."""
     _shared_youtube.lookups.clear()
     _shared_youtube.bytes_per_second = None
     _shared_youtube.reachable = True
@@ -81,7 +81,11 @@ def youtube(_shared_youtube: FakeYouTube, monkeypatch: pytest.MonkeyPatch) -> Fa
     _shared_youtube.lyrics_requests = []
     _shared_youtube.lyrics_refusal = None
     _shared_youtube.captions_refused = False
+    _shared_youtube.websites = {"ovh": [], "netease": []}
+    _shared_youtube.website_requests = []
+    _shared_youtube.website_trouble = {}
     monkeypatch.setattr("converter.lrclib._PAUSE_SECONDS", 0)
+    monkeypatch.setattr("converter.websites._PAUSE_SECONDS", 0)
     return _shared_youtube
 
 
