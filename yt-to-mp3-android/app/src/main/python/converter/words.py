@@ -29,7 +29,7 @@ _GENIUS_START = re.compile(
     r"\A\s*\d[\d.,]*K?\s*Contributors?(?:[^\n]{0,300}?\bLyrics)?(?:.{0,1500}?\bRead More)?\s*", re.S
 )
 _GENIUS_BETWEEN = re.compile(
-    r"(?:\s*(?:See [^\n]{1,80}? Live\s*Get tickets as low as \$[\d.,]+"
+    r"(?:\s{0,9}(?:See [^\n]{1,80}? Live\s*Get tickets as low as \$[\d.,]+"
     r"|You might also like(?=\s*$|\s*\[|\d*Embed|[A-Z])))+\n?",
     re.M,
 )
@@ -48,18 +48,35 @@ _NOTICE = re.compile(
     re.I | re.X,
 )
 # "[ar:Singer]" and the like. "[Chorus]" belongs to the text.
-_ABOUT_THE_FILE = re.compile(r"\[(?:al|ar|au|by|id|la|length|lr|offset|re|ti|tool|ve|#)\s*:.*\]", re.I)
-
-# Who wrote and made the song: "作词：方文山", "Lyrics by: …". Chinese services have it above or below the words.
-_CREDIT = re.compile(
-    r"""(?:[作填]?[词詞]|[作谱譜编編]?曲|[制製]作人?|[监監][制製]|出品人?|[发發]行|推[广廣]|[统統][筹籌]|[策企][划劃]
-       |[录錄]音[师師]?|混音[师師]?|母[带帶]\w*|和[声聲]\w*|吉他|[贝貝]斯|鼓|[键鍵][盘盤]|[钢鋼]琴|弦[乐樂]
-       |[原翻演]唱|歌手|작사|작곡|편곡|OP|SP|ISRC|(?:music\ )?publisher
-       |(?:lyric(?:s|ist)?|words|music|compos(?:er|ed)|arrang(?:er|ed)|produc(?:er|ed)|(?:song)?writ(?:ers?|ten))
-        (?:\ (?:and|&)\ \w+)?(?:\ by)?
-       )\s*[:：]""",
-    re.I | re.X,
+_ABOUT_THE_FILE = re.compile(
+    r"\[(?:al|ar|au|by|hash|id|kana|la|length|lr|offset|qq|re|sign|ti|tool|total|ve|#)\s*:.*\]", re.I
 )
+
+# Who wrote and made the song: "作词：方文山", "录音师 Recording Engineer：…". Chinese services have it above or
+# below the words. "男：" and "Jay：" say who sings, and "合唱：" that they sing together. Those belong to the text.
+_CREDIT_IN_ASIAN = re.compile(
+    r"""[^:：]{0,60}(?:  # one of these words is enough
+        (?:[词詞曲]|鼓)[人者手]?(?=[\s/／、:：])
+       |[制製]作|[监監][制製唱]|出品|[发發]行|推[广廣]|宣[传傳]|[统統][筹籌]|[策企][划劃]|[录錄]音|混音|母[带帶]
+       |和[声聲音]|童[声聲]|人[声聲]|配唱|[编編][写寫程辑輯]|吉他|[贝貝][斯司]|[键鍵][盘盤]|[钢鋼]琴|提琴|小[号號]
+       |弦[乐樂]|[乐樂]器|打[击擊]|合成器|音[效频頻]|[设設][计計]|插[画畫]|封面|[厂廠]牌|公司|[经經][纪紀]|版[权權]
+       |助理|[原翻演]唱|歌手|感[谢謝]|[鸣鳴][谢謝]|작사|작곡|편곡
+       )[^:：]{0,60}[:：]""",
+    re.X,
+)
+_SPACED_OUT = re.compile(r"(?<=[\u3400-\u9fff])[^\S\n]+(?=[\u3400-\u9fff])")  # "编    曲：李志"
+
+# "Lyrics by: …", "Background Vocals: …". Here the whole label must be made of such words.
+_ENGLISH_ROLE = r"""(?:lyric(?:s|ist)?|words|music|compos(?:er|ed)|arrang(?:er|ed|ement)|produc(?:er|ed|tion)
+    |(?:song)?writ(?:ers?|ten)|vocals?|guitars?|bass|drums?|percussion|piano|keyboards?|synthesizers?|strings|violin
+    |cello|programm(?:ed|ing)|mix(?:ed|ing)?|master(?:ed|ing)|record(?:ed|ing)|engineer(?:s|ed)?|edit(?:ed|or|ing)
+    |studio|publisher|OP|SP|ISRC)\b[\s/&,、.-]*"""
+_ENGLISH_ROLES = (
+    rf"(?:{_ENGLISH_ROLE}|(?:additional|and|assistant|backing|background|executive|lead)\b\s*)*{_ENGLISH_ROLE}"
+)
+_CREDIT_IN_ENGLISH = re.compile(rf"{_ENGLISH_ROLES}(?:by\s*)?[:：]", re.I | re.X)
+# "Written by …" can also be sung. So a single one of these isn't enough.
+_MAYBE_A_CREDIT = re.compile(rf"{_ENGLISH_ROLES}(?:by|at)\s", re.I | re.X)
 
 _LINE_TIME = re.compile(r"^[^\S\n]*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]", re.M)
 _WORD_TIME = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")
@@ -120,16 +137,19 @@ def _without_times(text: str) -> str:
 def _count_credits(lines: list[str]) -> int:
     """How many of the first lines say who made the song.
 
-    A line like "男：" says who sings, so it only counts with a credit after it. The first line can also be the
-    name of the song.
+    Any single line can be between them, such as the name of the song. More than one is the beginning of the text.
     """
-    count = 0
+    count = certainty = others = 0
     for number, line in enumerate(lines, 1):
-        if _CREDIT.match(line):
-            count = number
-        elif line and number > 1 and not re.search("[:：]", line):
-            break
-    return count
+        is_credit = _CREDIT_IN_ASIAN.match(_SPACED_OUT.sub("", line)) or _CREDIT_IN_ENGLISH.match(line)
+        if is_credit or _MAYBE_A_CREDIT.match(line):
+            certainty += 2 if is_credit else 1
+            count, others = number, 0
+        elif line and not re.search("[:：]", line):
+            others += 1
+            if others > 1:
+                break
+    return count if certainty > 1 else 0
 
 
 def _without_gaps(lines: list[str]) -> str:

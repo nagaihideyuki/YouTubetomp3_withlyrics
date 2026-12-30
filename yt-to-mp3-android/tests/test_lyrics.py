@@ -11,7 +11,7 @@ from converter.downloader import TrackError
 from converter.lrclib import Lrclib, LrclibError
 from converter.lyrics import Kind, LyricsFinder
 from converter.names import Names
-from converter.websites import LyricsOvh, NetEase
+from converter.websites import KuGou, LyricsOvh, NetEase
 
 from .fake_youtube import lyrics
 
@@ -44,9 +44,9 @@ def find(client, youtube):
             return captions[by_machine]
 
         names = [Names(title, artist), *([Names(*also_called)] if also_called else [])]
-        websites = {Kind.OVH: LyricsOvh("9.9"), Kind.NETEASE: NetEase("9.9")}
+        websites = {Kind.NETEASE: NetEase("9.9"), Kind.KUGOU: KuGou("9.9"), Kind.OVH: LyricsOvh("9.9")}
         for kind, website in websites.items():
-            website.address = f"{youtube.url}/{kind}"
+            website.address = website.lyrics_address = f"{youtube.url}/{kind}"
         return LyricsFinder(client, websites).find(names, seconds, get_captions, automatic)
 
     return find
@@ -203,8 +203,9 @@ def test_what_is_no_lyrics_on_lrclib_either(find, youtube, plain):
 
 def test_other_websites_are_the_last_choice(find, youtube):
     youtube.websites = {
-        "ovh": [lyrics("Song", "Singer", plain=WORDS + " from ovh")],
         "netease": [lyrics("Song", "Singer", f"[00:01.00]{WORDS} from NetEase", seconds=200)],
+        "kugou": [lyrics("Song", "Singer", f"[00:01.00]{WORDS} from KuGou", seconds=200)],
+        "ovh": [lyrics("Song", "Singer", plain=WORDS + " from ovh")],
     }
     captions = ("[00:01.00]caption", "")
     assert find("Song", "Singer", 200, lyrics("Song", "Singer", TIMES, seconds=200)).kind == Kind.LRCLIB
@@ -212,31 +213,32 @@ def test_other_websites_are_the_last_choice(find, youtube):
     assert find("Song", "Singer", 200, lyrics("Song", "Singer", plain=WORDS, seconds=200)).kind == Kind.PLAIN
     assert youtube.website_requests == []
 
-    found = find("Song", "Singer", 200, captions=("", ""))
-    assert (found.kind, found.text) == (Kind.OVH, WORDS + " from ovh")
-    assert {website for _, website, _, _ in youtube.website_requests} == {"ovh"}
-    youtube.websites["ovh"] = []
-    found = find("Song", "Singer", 200, captions=("", ""))
-    assert (found.kind, found.text) == (Kind.NETEASE, WORDS + " from NetEase")
-    youtube.websites["netease"] = []
+    for kind, source in [(Kind.NETEASE, "NetEase"), (Kind.KUGOU, "KuGou"), (Kind.OVH, "ovh")]:
+        youtube.website_requests.clear()
+        found = find("Song", "Singer", 200, captions=("", ""))
+        assert (found.kind, found.text) == (kind, f"{WORDS} from {source}")
+        assert youtube.website_requests[-1][1] == kind  # it doesn't go on once it has them
+        youtube.websites[kind] = []
     assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.NONE
 
 
-def test_songs_with_similar_titles_are_not_taken_from_ovh(find, youtube):
-    """It looks on LRCLIB too, but answers with any song whose title contains the wanted one."""
-    youtube.websites["ovh"] = [lyrics("Song", "Singer", plain=WORDS.replace("\n", "\n\n"))]
-    other = lyrics("Square Song", "Singer", TIMES, WORDS, seconds=200)
+@pytest.mark.parametrize("similar", [("Square Song", "Singer"), ("Song", "Singer Kim")])
+def test_songs_with_similar_names_are_not_taken_from_ovh(find, youtube, similar):
+    """It answers with any song whose names contain the wanted ones, from LRCLIB or NetEase."""
+    youtube.websites["ovh"] = [lyrics("Song", "Singer", plain=WORDS)]
+    assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.OVH
+    other = lyrics(*similar, TIMES, WORDS, seconds=200)
     assert find("Song", "Singer", 200, other, captions=("", "")).kind == Kind.NONE
-    youtube.websites["netease"] = [lyrics("Song", "Singer", timed("The words of the right song"), seconds=200)]
-    assert find("Song", "Singer", 200, other, captions=("", "")).kind == Kind.NETEASE
-    # The right title is enough, even if the artist is called a little differently.
-    same = lyrics("Song", "Singer Kim", TIMES, WORDS, seconds=200)
-    assert find("Song", "Singer", 200, same, captions=("", "")).kind == Kind.OVH
+    for service in ("netease", "kugou"):
+        youtube.websites[service] = [other]
+        assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.NONE
+        youtube.websites[service] = [{**other, "artistName": "Somebody Else"}]
+        assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.OVH
 
 
 def test_a_name_in_quotes_is_looked_for_first(find, youtube):
     find("BTS (방탄소년단) 'Song' Official MV", "HYBE LABELS", 200)
-    assert [path for _, website, path, _ in youtube.website_requests if website == "ovh"][1] == "v1/BTS/Song"
+    assert [path for _, website, path, _ in youtube.website_requests if website == "ovh"] == ["v1/BTS/Song"]
 
 
 @pytest.mark.parametrize(
@@ -246,21 +248,20 @@ def test_a_name_in_quotes_is_looked_for_first(find, youtube):
             None,
             ("", ""),
             [],
-            "LRCLIB, lyrics.ovh and NetEase don’t have this song, "
-            "and YouTube has no captions known to be in its language.",
+            "The lyrics websites don’t have this song, and YouTube has no captions known to be in its language.",
         ),
         (None, None, [], "YouTube didn’t answer. The others don’t have this song. Tap Search to try again."),
         (
             None,
             ("", ""),
-            ["ovh", "netease"],
-            "lyrics.ovh and NetEase didn’t answer. The others don’t have this song. Tap Search to try again.",
+            ["ovh", "netease", "kugou"],
+            "NetEase, KuGou and lyrics.ovh didn’t answer. The others don’t have this song. Tap Search to try again.",
         ),
         (
             (500, {}),
             None,
-            ["ovh", "netease"],
-            "LRCLIB, YouTube, lyrics.ovh and NetEase didn’t answer. Tap Search to try again.",
+            ["ovh", "netease", "kugou"],
+            "LRCLIB, YouTube, NetEase, KuGou and lyrics.ovh didn’t answer. Tap Search to try again.",
         ),
     ],
 )
@@ -272,13 +273,14 @@ def test_none_is_not_the_same_as_no_answer(find, youtube, refusal, captions, tro
 
 
 def test_the_note_says_if_there_may_be_better_ones(find, youtube):
-    youtube.websites["netease"] = [lyrics("Song", "Singer", f"[00:01.00]{WORDS}", seconds=200)]
-    youtube.website_trouble["ovh"] = "refuses"  # that is no reason to stop
+    youtube.websites["ovh"] = [lyrics("Song", "Singer", plain=WORDS)]
+    youtube.website_trouble["netease"] = "refuses"  # that is no reason to stop
     found = find("Song", "Singer", 200, captions=("", ""))
-    assert (found.kind, found.note) == (Kind.NETEASE, "NetEase lists it as “Song” by Singer.")
+    assert found.kind == Kind.OVH
+    assert found.note.endswith("so check the words.")
     youtube.lyrics_refusal = (500, {})
     found = find("Song", "Singer", 200, captions=("", ""))
-    assert found.note.endswith("by Singer. LRCLIB, which has lyrics with times, didn’t answer.")
+    assert found.note.endswith("so check the words. LRCLIB, which has lyrics with times, didn’t answer.")
 
 
 def test_automatic_captions_only_if_wanted(find):

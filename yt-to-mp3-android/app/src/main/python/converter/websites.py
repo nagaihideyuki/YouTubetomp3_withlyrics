@@ -6,10 +6,13 @@ doesn't answer.
 
 from __future__ import annotations
 
+import base64
 import functools
+import itertools
 import json
 import logging
 import queue
+import re
 import threading
 import time
 import unicodedata
@@ -18,10 +21,11 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from .chinese import simplified
-from .names import Names, essentials, is_same_song
+from .names import Names, essentials, is_asian, is_same_song
 from .words import are_lyrics, clean_words
 
 log = logging.getLogger(__name__)
@@ -29,6 +33,7 @@ log = logging.getLogger(__name__)
 _SECONDS_PER_SONG = 8  # for everything one website is asked about a song
 _MOST_QUERIES = 3  # for one song
 _MOST_VERSIONS = 2  # of a song whose words are looked at
+_SAME_LENGTH = 1.5  # seconds of difference between copies of the same recording. Some are given without fractions
 _PAUSE_SECONDS = 0.3  # between two requests to the same website
 _MOST_FAILURES = 2  # in a row
 _BREAK_SECONDS = 300
@@ -51,6 +56,7 @@ Ask = Callable[..., Any]
 class Website:
     name: str
     address: str
+    lyrics_address = ""  # if its lyrics are on another server than its songs
 
     def __init__(self, app_version: str) -> None:
         self._agent = f"YT-to-MP3/{app_version} (personal Android app)"
@@ -59,17 +65,21 @@ class Website:
         self._failures = 0
         self._break_ends = 0.0
 
-    def find(self, guesses: list[Names], seconds: float) -> Words | None:
+    def find(self, guesses: list[Names], seconds: float, others: list[Names]) -> Words | None:
         """The words of a recording of this length, or None if the website doesn't have it.
 
-        guesses: what the song may be called, best one first.
+        guesses: what the song may be called, best one first. others: what has turned up so far, but is another
+        song. The music services add what they find, because lyrics.ovh can't tell similar names apart.
         """
+        queries = self._select(_queries(guesses), others)
+        if not queries:
+            return None
         with self._one_at_a_time:
             if time.monotonic() < self._break_ends:
                 raise WebsiteError("left alone for a while, because it didn't answer")
             ask = functools.partial(self._ask, time.monotonic() + _SECONDS_PER_SONG)
             try:
-                found = _in_time(lambda: self._find(ask, _queries(guesses), seconds))
+                found = _in_time(lambda: self._find(ask, queries, seconds, others))
             except Exception as error:  # whatever is wrong with its answer, the next website may have the song
                 self._failures += 1
                 if self._failures >= _MOST_FAILURES or _is_too_much(error):
@@ -83,12 +93,16 @@ class Website:
         self._failures = 0
         self._break_ends = 0.0
 
-    def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float) -> Words | None:
+    def _select(self, queries: dict[Names, Names], others: list[Names]) -> dict[Names, Names]:
+        """What is worth looking for here, and for how much of it there is time."""
+        return dict(itertools.islice(queries.items(), _MOST_QUERIES))
+
+    def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float, others: list[Names]) -> Words | None:
         """queries: what to look for, each with the full name of the song behind it."""
         raise NotImplementedError
 
-    def _ask(self, time_is_up: float, path: str, **query: Any) -> Any:
-        url = f"{self.address}{path}{'?' if query else ''}{urllib.parse.urlencode(query)}"
+    def _ask(self, time_is_up: float, path: str, address: str = "", **query: Any) -> Any:
+        url = f"{address or self.address}{path}{'?' if query else ''}{urllib.parse.urlencode(query)}"
         time.sleep(max(0, self._next_request - time.monotonic()))
         request = urllib.request.Request(url, headers={"User-Agent": self._agent})
         seconds_left = time_is_up - time.monotonic()
@@ -105,63 +119,174 @@ class Website:
             self._next_request = time.monotonic() + _PAUSE_SECONDS
 
 
-class LyricsOvh(Website):
-    """A free service that asks several lyrics websites at once: https://github.com/NTag/lyrics.ovh
+@dataclass(frozen=True)
+class _Recording:
+    """A song in the list of a music service."""
 
-    It only compares the Latin letters and digits of a title. So it can't find most songs from Asia.
+    names: Names
+    seconds: float
+    details: dict[str, Any]  # as the service has them
+
+
+class _MusicService(Website):
+    """A large music service from China that also has songs from elsewhere, and says which ones it has found.
+
+    Most of its lyrics have times. They are left out, because here only the words are wanted.
+    """
+
+    def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float, others: list[Names]) -> Words | None:
+        for query, song in queries.items():
+            found = self._search(ask, f"{query.title} {query.artist}")
+            versions, warning = [recording for recording in found if _is_same_in_chinese(recording.names, song)], ""
+            if not versions and (versions := _with_artist_in_other_letters(found, song, seconds)):
+                warning = " Only the title and length could be compared, so check the words."
+            others += [recording.names for recording in found if recording not in versions]
+            versions.sort(key=lambda recording: abs(recording.seconds - seconds))
+            for recording in versions[:_MOST_VERSIONS]:
+                names = recording.names
+                text = _words_below_heading(self._get_lyrics(ask, recording), names)
+                if are_lyrics(text) and not _is_in_other_letters(text, song.title):
+                    return Words(text, f"{self.name} lists it as “{names.title}” by {names.artist}.{warning}")
+        return None
+
+    def _search(self, ask: Ask, words: str) -> list[_Recording]:
+        raise NotImplementedError
+
+    def _get_lyrics(self, ask: Ask, recording: _Recording) -> str:
+        """As the service has them, or nothing."""
+        raise NotImplementedError
+
+
+class NetEase(_MusicService):
+    name = "NetEase"
+    address = "https://music.163.com"
+
+    def _search(self, ask: Ask, words: str) -> list[_Recording]:
+        answer = _checked(ask("/api/search/get", s=words, type=1, limit=20), "code", 200)
+        return [
+            _Recording(
+                _names(song["name"], [artist["name"] for artist in song["artists"]]), song["duration"] / 1000, song
+            )
+            for song in (answer.get("result") or {}).get("songs") or []
+        ]
+
+    def _get_lyrics(self, ask: Ask, recording: _Recording) -> str:
+        answer = _checked(ask("/api/song/lyric", id=recording.details["id"], lv=1), "code", 200)
+        return (answer.get("lrc") or {}).get("lyric") or ""
+
+
+class KuGou(_MusicService):
+    """It has many songs that NetEase lacks, and the other way round."""
+
+    name = "KuGou"
+    address = "https://mobileservice.kugou.com"
+    lyrics_address = "https://lyrics.kugou.com"
+
+    def _search(self, ask: Ask, words: str) -> list[_Recording]:
+        answer = ask("/api/v3/search/song", format="json", keyword=words, page=1, pagesize=20, showtype=1)
+        return [
+            _Recording(_names(song["songname"], song["singername"].split("、")), song["duration"], song)
+            for song in _checked(answer, "status", 1)["data"]["info"] or []
+        ]
+
+    def _get_lyrics(self, ask: Ask, recording: _Recording) -> str:
+        ask_for = functools.partial(ask, address=self.lyrics_address, ver=1, client="pc")
+        names, milliseconds = recording.names, 1000 * recording.details["duration"]
+        keyword = f"{names.artist} - {names.title}"
+        answer = ask_for("/search", man="yes", keyword=keyword, duration=milliseconds, hash=recording.details["hash"])
+        for lyrics in _checked(answer, "status", 200)["candidates"]:
+            # For a few recordings it has those of a completely different song. Artists are often only spelled
+            # in another way here.
+            if _is_same_in_chinese(Names(lyrics["song"], names.artist), names):
+                answer = ask_for("/download", id=lyrics["id"], accesskey=lyrics["accesskey"], fmt="lrc", charset="utf8")
+                return base64.b64decode(_checked(answer, "status", 200)["content"]).decode()
+        return ""
+
+
+class LyricsOvh(Website):
+    """A free service that asks other lyrics websites: https://github.com/NTag/lyrics.ovh
+
+    It compares only the Latin letters and digits of names. So it never finds a song whose title or artist has none.
     """
 
     name = "lyrics.ovh"
     address = "https://api.lyrics.ovh"
 
-    def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float) -> Words | None:
+    def _select(self, queries: dict[Names, Names], others: list[Names]) -> dict[Names, Names]:
         for query, song in queries.items():
-            artist, title = (urllib.parse.quote(name, safe="") for name in (query.artist, query.title))
-            if artist and title and (answer := ask(f"/v1/{artist}/{title}")):
-                text = clean_words(answer.get("lyrics") or "")
-                if are_lyrics(text) and not _is_in_other_letters(text, song.title):
-                    return Words(text, "From lyrics.ovh. It doesn’t say which song it found, so check the words.")
+            if _latin_letters(query.title) and _latin_letters(query.artist):
+                # Only this one. It takes more than 5 seconds to say that it doesn't have a song.
+                return {} if any(_is_like(query, other) for other in others) else {query: song}
+        return {}
+
+    def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float, others: list[Names]) -> Words | None:
+        [(query, song)] = queries.items()
+        path = "/".join(urllib.parse.quote(name, safe="") for name in (query.artist, query.title))
+        text = clean_words((ask(f"/v1/{path}") or {}).get("lyrics") or "")
+        if are_lyrics(text) and not _is_in_other_letters(text, song.title):
+            return Words(text, "From lyrics.ovh. It doesn’t say which song it found, so check the words.")
         return None
 
 
-class NetEase(Website):
-    """A large music service from China that also has songs from elsewhere.
-
-    Most of its lyrics have times. They are left out, because here only the words are wanted.
-    """
-
-    name = "NetEase"
-    address = "https://music.163.com"
-
-    def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float) -> Words | None:
-        def look(path: str, **query: Any) -> dict[str, Any]:
-            answer = ask(path, **query) or {}
-            if answer.get("code") != 200:  # it reports trouble inside of its answer
-                raise WebsiteError(f"code {answer.get('code')}")
-            return answer
-
-        for query, song in queries.items():
-            found = look("/api/search/get", s=f"{query.title} {query.artist}", type=1, limit=20)
-            songs = (found.get("result") or {}).get("songs") or []
-            versions = [version for version in songs if _is_same_in_chinese(_names(version), song)]
-            versions.sort(key=lambda version: abs(version["duration"] / 1000 - seconds))
-            for version in versions[:_MOST_VERSIONS]:
-                answer = look("/api/song/lyric", id=version["id"], lv=1)
-                text = clean_words((answer.get("lrc") or {}).get("lyric") or "")
-                if are_lyrics(text) and not _is_in_other_letters(text, song.title):
-                    names = _names(version)
-                    return Words(text, f"NetEase lists it as “{names.title}” by {names.artist}.")
-        return None
+def _checked(answer: dict[str, Any] | None, field: str, good: int) -> dict[str, Any]:
+    """The answer, unless it says that something is wrong. The music services report trouble inside of it."""
+    if not answer or str(answer.get(field)) != str(good):
+        raise WebsiteError(f"{field} {(answer or {}).get(field)}")
+    return answer
 
 
-def _names(version: dict[str, Any]) -> Names:
-    """What NetEase calls a song."""
-    return Names(version["name"], ", ".join(artist["name"] for artist in version["artists"]))
+def _names(title: str, artists: list[str]) -> Names:
+    return Names(title.strip(), ", ".join(artists))
 
 
 def _is_same_in_chinese(found: Names, wanted: Names) -> bool:
-    """Whether these are the same song. NetEase uses simplified characters, also for songs from Taiwan."""
+    """Whether these are the same song. The services use simplified characters, also for songs from Taiwan."""
     return is_same_song(*(Names(simplified(names.title), simplified(names.artist)) for names in (found, wanted)))
+
+
+def _with_artist_in_other_letters(found: list[_Recording], song: Names, seconds: float) -> list[_Recording]:
+    """Recordings that must be this song, although their artist can't be compared: "Song Dongye" is 宋冬野.
+
+    They have the same title and length. That isn't enough if several artists have such a recording, or if the title
+    is just a word in Latin letters. It was right for 203 songs with known words, except for two versions in another
+    language. They said so in their titles, so nothing may be added there.
+    """
+
+    def is_it(recording: _Recording) -> bool:
+        title, scripts = recording.names.title, _scripts(recording.names.artist)
+        return (
+            abs(recording.seconds - seconds) <= _SAME_LENGTH
+            and len(scripts) == 1
+            and scripts.isdisjoint(_scripts(song.artist))
+            and title == essentials(recording.names)[0].title  # nothing like "(国语版)"
+            and (sum(map(is_asian, title)) > 1 or len(re.findall(r"[^\W_]+", title)) > 1)
+            and _is_same_in_chinese(Names(title, song.artist), song)
+        )
+
+    versions = list(filter(is_it, found))
+    return versions if len({simplified(recording.names.artist) for recording in versions}) == 1 else []
+
+
+def _words_below_heading(text: str, names: Names) -> str:
+    """Cleaned lyrics without the line "Title - Artist" above them. There can be two of them, and credits below."""
+    text = clean_words(text)
+    while _is_heading(text.partition("\n")[0], names):
+        text = clean_words(text.partition("\n")[2])
+    return text
+
+
+def _is_heading(line: str, names: Names) -> bool:
+    for dash in re.finditer(r"(\s*)[-－–—](\s*)", line):
+        left, right = line[: dash.start()], line[dash.end() :]
+        if _is_same_in_chinese(Names(left, right), names):
+            return True
+        # One of the two is often spelled differently. But "Что такое осень — это небо" by ДДТ is sung.
+        for one, other in [(left, right), (right, left)] if all(dash.groups()) else []:
+            is_artist = _is_same_in_chinese(Names(names.title, one), names)
+            is_title = _is_same_in_chinese(Names(one, names.artist), names)
+            if is_artist or (is_title and _scripts(other).isdisjoint(_scripts(names.artist))):
+                return True
+    return False
 
 
 def _queries(guesses: list[Names]) -> dict[Names, Names]:
@@ -170,19 +295,37 @@ def _queries(guesses: list[Names]) -> dict[Names, Names]:
     for guess in guesses:
         for query in essentials(guess):
             queries.setdefault(query, guess)
-    return dict(list(queries.items())[:_MOST_QUERIES])
+    return queries
+
+
+def _latin_letters(name: str) -> str:
+    """What lyrics.ovh compares of a name: letters without their accents, and digits."""
+    return re.sub(r"\(.*?\)|\[.*?\]|[^a-z0-9]", "", unicodedata.normalize("NFD", name).lower())
+
+
+def _is_like(wanted: Names, other: Names) -> bool:
+    """Whether lyrics.ovh takes the other song for the wanted one. For "Go" by Radiohead it has "Go Slowly"."""
+
+    def is_like(one: str, two: str) -> bool:
+        return bool(two) and (one in two or two in one or SequenceMatcher(None, one, two).ratio() >= 0.7)
+
+    pairs = [(wanted.title, other.title), (wanted.artist, other.artist)]
+    return all(is_like(_latin_letters(one), _latin_letters(two)) for one, two in pairs)
 
 
 def _is_in_other_letters(text: str, title: str) -> bool:
-    """Whether the title has letters of another script, and the text none.
+    """Whether the text of a song from Asia, Russia and so on is only in Latin letters.
 
     Then it is transcribed, translated, or from another song.
     """
+    return not _scripts(title) <= {"LATIN"} and _scripts(text) <= {"LATIN"}
 
-    def has_other_letters(words: str) -> bool:
-        return any(letter.isalpha() and not unicodedata.name(letter, "").startswith("LATIN") for letter in words)
 
-    return has_other_letters(title) and not has_other_letters(text)
+def _scripts(text: str) -> set[str]:
+    """The kinds of letters in it, such as LATIN or HANGUL. CJK stands for the Chinese and the Japanese ones."""
+    letters = {x for x in unicodedata.normalize("NFKC", text) if unicodedata.category(x) in ("Lu", "Ll", "Lt", "Lo")}
+    kinds = {unicodedata.name(letter, "").partition(" ")[0] for letter in letters}
+    return {"CJK" if kind in ("HIRAGANA", "KATAKANA", "IDEOGRAPHIC") else kind for kind in kinds}
 
 
 def _is_too_much(error: Exception) -> bool:

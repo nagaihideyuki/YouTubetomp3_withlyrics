@@ -56,6 +56,23 @@ from converter.words import are_lyrics, clean_words
         ),
         ("作词 : A\n作曲 : B\n\n男：一行\n女：二行\n合：三行", "男：一行\n女：二行\n合：三行"),
         ("하늘\n작사 : A\n작곡 : B\n한 줄", "한 줄"),
+        ("[hash:81af]\n[sign:]\n[qq:]\n[total:212218]\n[kana:1く(16207,226)れ]\n[00:01.00]一行目", "一行目"),
+        (
+            "《天空之城》\n词    曲：A\n木 吉 他：B\n特邀鼓手：C\n爱情不过是生活的屁\n折磨着我",
+            "爱情不过是生活的屁\n折磨着我",
+        ),
+        (
+            "作词 : A\n配唱编写 : B\n如愿 (主题推广曲) - C\n曲版权管理方：D\nVocal Sampled & Edited by E\nOP/SP：F\n"
+            "出品人/总策划：G\n录音师 Recording Engineer：H\nWurlitzer：I\n特别感谢：J\n你是 遥遥的路\n山野大雾里的灯",
+            "你是 遥遥的路\n山野大雾里的灯",
+        ),
+        ("一行\n二行\n编鼓 : A\nMIDI编写/合成器/\n音效 : B\n童声合唱 : C", "一行\n二行"),
+        (
+            "One\nTwo\n\nRecorded at A Studios\nWritten by B & C\nVocals, Tubular Bells: D\nDrum Programming: E\n"
+            "Voice Memo: F",
+            "One\nTwo",
+        ),
+        ("Lyrics by A\nMusic & Arranged by B\nOne\nTwo", "One\nTwo"),
         ("One\nTwo\n\nWritten by: A, B\nLyrics and music by: C\n【未经著作权人许可 不得翻唱】", "One\nTwo"),
         ('{"t":0,"c":[{"tx":"作词: "},{"tx":"A"}]}\n[00:01.00]One', "One"),
         ("[00:05.22]sha256:a681305ff19a71b95e63dab8752659afc5ba7aa9c67a19b4e35aec9c3d0898e1", ""),
@@ -86,6 +103,9 @@ def test_what_goes(text, cleaned):
         "One\nShe said: Two",
         "All I embed\nis Embedded\nI want my Embed",
         "Contributors to my pain\nYou might also like it here\nInstrumental to me",
+        "Written by the hands of time\nOne by one: gone\nTwo",
+        "我鼓起勇气说：我爱你\n二行\n合唱：三行",
+        "And: so it goes\nTwo\nChorus: three",
     ],
 )
 def test_what_stays(text):

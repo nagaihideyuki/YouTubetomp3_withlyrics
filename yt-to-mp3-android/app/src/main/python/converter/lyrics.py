@@ -33,8 +33,9 @@ class Kind(StrEnum):
     LRCLIB = "lrclib"  # with times, from LRCLIB
     YOUTUBE = "youtube"  # with times, from the captions of the video
     PLAIN = "plain"  # only the words, from LRCLIB
-    OVH = "ovh"  # only the words, from lyrics.ovh
     NETEASE = "netease"  # only the words, from NetEase
+    KUGOU = "kugou"  # only the words, from KuGou
+    OVH = "ovh"  # only the words, from lyrics.ovh
     MANUAL = "manual"  # from the user
     NONE = "none"
 
@@ -59,13 +60,13 @@ class LyricsFinder:
         video as LRC, either those written by people (False) or YouTube's automatic ones (True).
         """
         versions: list[Record] = []  # of this song, in any length
-        others: list[Record] = []  # songs with a similar title
+        others: list[Names] = []  # what LRCLIB finds, but isn't this song
         best: Record | None = None
         silent: list[str] = []  # who didn't answer
         try:
-            for name, found, similar in self._ask_lrclib(names, seconds):
+            for name, found, not_it in self._ask_lrclib(names, seconds):
                 versions += found
-                others += similar
+                others += not_it
                 fitting = [v for v in found if _is_in_time(v, seconds) and is_same_version(v.title, name.title)]
                 candidate = min(fitting, key=lambda version: _misfit(version, name, seconds), default=None)
                 best = best or candidate
@@ -104,10 +105,10 @@ class LyricsFinder:
         for website in self._websites.values():
             website.end_break()
 
-    def _ask_lrclib(self, names: list[Names], seconds: float) -> Iterator[tuple[Names, list[Record], list[Record]]]:
+    def _ask_lrclib(self, names: list[Names], seconds: float) -> Iterator[tuple[Names, list[Record], list[Names]]]:
         """Versions of the song, from one request after the other for as long as the caller wants more.
 
-        They come with the name that was looked for, and with songs that only have a similar title.
+        They come with the name that was looked for, and with other songs that LRCLIB found for it.
         """
         guesses = list(dict.fromkeys(reading for name in names for reading in readings(name)))
         asked: set[Names] = set()
@@ -125,30 +126,32 @@ class LyricsFinder:
             for song in essentials(name):
                 if song not in asked:
                     asked.add(song)
-                    found = self._lrclib.search(track_name=song.title, artist_name=song.artist)
-                    similar = [other for other in found if not is_same_song(Names(other.title, name.artist), name)]
-                    yield name, _versions(found, name), similar
-                    yield name, _versions(self._lrclib.search(q=f"{song.title} {song.artist}"), name), []
+                    for query in (
+                        {"track_name": song.title, "artist_name": song.artist},
+                        {"q": f"{song.title} {song.artist}"},
+                    ):
+                        found = self._lrclib.search(**query)
+                        same = _versions(found, name)
+                        yield name, same, [Names(other.title, other.artist) for other in found if other not in same]
 
-    def _ask_websites(self, names: list[Names], seconds: float, others: list[Record], silent: list[str]) -> Lyrics:
+    def _ask_websites(self, names: list[Names], seconds: float, others: list[Names], silent: list[str]) -> Lyrics:
         """The words from the first website that has them. Otherwise the note says who didn't answer."""
         # Where a title can be read in two ways, the second one is only offered with good reason.
         guesses = list(dict.fromkeys(guess for name in names for guess in reversed(readings(name))))
         for kind, website in self._websites.items():
             try:
-                words = website.find(guesses, seconds)
+                words = website.find(guesses, seconds, others)
             except WebsiteError as error:
                 log.warning("Couldn't ask %s for %s: %s", website.name, names[0], error)
                 silent.append(website.name)
                 continue
-            if words and not (kind == Kind.OVH and _is_of(others, words.text)):
+            if words:
                 no_times = " LRCLIB, which has lyrics with times, didn’t answer." if "LRCLIB" in silent else ""
                 return Lyrics(kind, words.text, words.note + no_times)
 
-        everyone = ["LRCLIB", *(website.name for website in self._websites.values())]
         if not silent:
-            note = f"{_list(everyone)} don’t have this song, and YouTube has no captions known to be in its language."
-        elif len(silent) <= len(everyone):
+            note = "The lyrics websites don’t have this song, and YouTube has no captions known to be in its language."
+        elif len(silent) < 2 + len(self._websites):  # with LRCLIB and YouTube
             note = f"{_list(silent)} didn’t answer. The others don’t have this song. Tap Search to try again."
         else:
             note = f"{_list(silent)} didn’t answer. Tap Search to try again."
@@ -173,15 +176,6 @@ def _words_from_lrclib(versions: list[Record], name: Names, seconds: float) -> L
     else:
         note = "LRCLIB has the words of this song, but no times."
     return Lyrics(Kind.PLAIN, with_words[best], note)
-
-
-def _is_of(songs: list[Record], words: str) -> bool:
-    """Whether these are the words of one of these songs.
-
-    lyrics.ovh looks on LRCLIB too, but any title that contains the wanted one is good enough for it. So for "One"
-    it may answer with "Square One".
-    """
-    return any(clean_words(song.plain).split() == words.split() for song in songs)
 
 
 def _is_in_time(version: Record, seconds: float) -> bool:

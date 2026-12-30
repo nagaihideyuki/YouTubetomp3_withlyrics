@@ -15,7 +15,7 @@ def use_fake_youtube(app: Any, url: str) -> None:
     """Make this app ask the server at `url` about every video and all lyrics."""
     app.lrclib.address = url
     for name, website in app.websites.items():
-        website.address = f"{url}/{name}"
+        website.address = website.lyrics_address = f"{url}/{name}"
     create_real = app.downloader._ydl
 
     def create(yt_dlp: ModuleType, *args: Any, **options: Any) -> Any:

@@ -233,8 +233,9 @@ const LYRICS = {
   lrclib: "Synced (LRCLIB)",
   youtube: "Synced (YouTube)",
   plain: "Plain (LRCLIB)",
-  ovh: "Plain (lyrics.ovh)",
   netease: "Plain (NetEase)",
+  kugou: "Plain (KuGou)",
+  ovh: "Plain (lyrics.ovh)",
   none: "No Lyrics",
   manual: "Manual",
 };

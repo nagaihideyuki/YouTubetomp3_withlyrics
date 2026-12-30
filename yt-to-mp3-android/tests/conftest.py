@@ -81,7 +81,7 @@ def youtube(_shared_youtube: FakeYouTube, monkeypatch: pytest.MonkeyPatch) -> Fa
     _shared_youtube.lyrics_requests = []
     _shared_youtube.lyrics_refusal = None
     _shared_youtube.captions_refused = False
-    _shared_youtube.websites = {"ovh": [], "netease": []}
+    _shared_youtube.websites = {"netease": [], "kugou": [], "ovh": []}
     _shared_youtube.website_requests = []
     _shared_youtube.website_trouble = {}
     monkeypatch.setattr("converter.lrclib._PAUSE_SECONDS", 0)

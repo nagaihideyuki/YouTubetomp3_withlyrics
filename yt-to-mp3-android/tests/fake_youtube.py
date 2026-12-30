@@ -9,6 +9,7 @@ use it too, see converter_debug.py.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import re
@@ -104,7 +105,8 @@ class FakeYouTube:
         self.lyrics_requests: list[tuple[float, str, dict[str, str], str]] = []  # when, what, about what, by whom
         self.lyrics_refusal: tuple[int, dict[str, str]] | None = None  # LRCLIB answers this instead: status, headers
         self.captions_refused = False
-        self.websites: dict[str, list[dict[str, Any]]] = {"ovh": [], "netease": []}  # which songs the others have
+        # Which songs the others have.
+        self.websites: dict[str, list[dict[str, Any]]] = {"netease": [], "kugou": [], "ovh": []}
         self.website_requests: list[tuple[float, str, str, str]] = []  # when, which one, what, by whom
         self.website_trouble: dict[str, str] = {}  # "refuses", "too much", "hangs", "drips" or "nonsense"
         self.seconds = seconds
@@ -199,12 +201,18 @@ class FakeYouTube:
                 return {"lyrics": song["plainLyrics"]}
         return None
 
+    def _search_in(self, website: str, words: str) -> list[tuple[int, dict[str, Any]]]:
+        """Its songs with any of these words in their title, and their numbers."""
+        wanted = set(re.findall(r"\w+", words.casefold()))
+        songs = enumerate(self.websites[website])
+        return [(n, song) for n, song in songs if wanted & set(re.findall(r"\w+", song["trackName"].casefold()))]
+
     def _answer_as_netease(self, path: str) -> Any:
         what, _, words = path.partition("?")
         query = dict(urllib.parse.parse_qsl(words))
-        songs = self.websites["netease"]
         if what == "api/song/lyric":
-            return {"lrc": {"version": 1, "lyric": songs[int(query["id"])]["syncedLyrics"] or ""}, "code": 200}
+            song = self.websites["netease"][int(query["id"])]
+            return {"lrc": {"version": 1, "lyric": song["syncedLyrics"] or ""}, "code": 200}
         found = [
             {
                 "id": number,
@@ -212,10 +220,36 @@ class FakeYouTube:
                 "artists": [{"name": name} for name in song["artistName"].split(", ")],
                 "duration": 1000 * song["duration"],
             }
-            for number, song in enumerate(songs)
-            if set(re.findall(r"\w+", query["s"].casefold())) & set(re.findall(r"\w+", song["trackName"].casefold()))
+            for number, song in self._search_in("netease", query["s"])
         ]
         return {"result": {"songs": found, "songCount": len(found)} if found else {"songCount": 0}, "code": 200}
+
+    def _answer_as_kugou(self, path: str) -> Any:
+        """KuGou has three steps: the recordings of a song, the lyrics known for one of these, and one of those."""
+        what, _, words = path.partition("?")
+        query = dict(urllib.parse.parse_qsl(words, keep_blank_values=True))
+        songs = self.websites["kugou"]
+        if what == "api/v3/search/song":
+            found = [
+                {
+                    "hash": str(number),
+                    "songname": song["trackName"],
+                    "singername": song["artistName"].replace(", ", "、"),
+                    "duration": int(song["duration"]),
+                }
+                for number, song in self._search_in("kugou", query["keyword"])
+            ]
+            return {"status": 1, "errcode": 0, "data": {"info": found, "total": len(found)}, "error": ""}
+        if what == "search":
+            song = songs[int(query["hash"])]
+            # "listed" is what KuGou calls these lyrics, if that isn't the name of the recording.
+            title, artist = song.get("listed") or (song["trackName"], song["artistName"])
+            lyrics = {"id": query["hash"], "accesskey": f"key {query['hash']}", "song": title, "singer": artist}
+            return {"status": 200, "candidates": [lyrics] if song["syncedLyrics"] else []}
+        if query["accesskey"] != f"key {query['id']}":
+            return {"status": 403, "content": "", "info": "Bad Accesskey"}
+        text = "\ufeff[ti:Something]\r\n[hash:12ab]\r\n" + songs[int(query["id"])]["syncedLyrics"]
+        return {"status": "200", "content": base64.b64encode(text.encode()).decode(), "fmt": "lrc"}
 
     @staticmethod
     def _format(name: str, url: str, ext: str, acodec: str, abr: int, **more: Any) -> dict[str, Any]:

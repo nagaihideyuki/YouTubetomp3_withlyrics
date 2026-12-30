@@ -312,6 +312,7 @@ def test_trouble_with_lyrics_never_stops_a_song(rig, monkeypatch, trouble):
 WORDS = {
     "song0000001": "We have been no strangers\n\nYou know how it goes, my friend",
     "song0000002": "沈むように　溶けてゆくように\n二人だけの空が広がる夜に",
+    "nothumb0001": "Она сказала: «До встречи, мой друг»\n너 때문에 많이도 울었어",
 }
 
 
@@ -320,14 +321,17 @@ def test_words_from_other_websites(rig):
     rig.youtube.websites["ovh"] = [
         lyrics("Never Gonna Give You Up", "Rick Astley", plain=f"<i>{WORDS['song0000001']}</i>12Embed")
     ]
-    timed = "[ar:YOASOBI]\n" + "\n".join(
-        f"[00:0{n}.00]{line}" for n, line in enumerate(WORDS["song0000002"].split("\n"))
-    )
-    rig.youtube.websites["netease"] = [lyrics("夜に駆ける", "YOASOBI", timed)]
-    convert(rig, "song0000001", "song0000002", "song0000003", "nothumb0001")
+    timed = {
+        song: "[ar:Singer]\n" + "\n".join(f"[00:0{n}.00]{line}" for n, line in enumerate(words.split("\n")))
+        for song, words in WORDS.items()
+    }
+    rig.youtube.websites["netease"] = [lyrics("夜に駆ける", "YOASOBI", timed["song0000002"])]
+    rig.youtube.websites["kugou"] = [lyrics("Song", "No Thumb", timed["nothumb0001"])]
+    convert(rig, "song0000001", "song0000002", "nothumb0001", "song0000003", "expired0001")
     assert [(t["status"], t["lyrics"]) for t in rig.queue.describe()] == [
         ("ready", "ovh"),
         ("ready", "netease"),
+        ("ready", "kugou"),
         ("ready", "lrclib"),
         ("ready", "none"),
     ]
@@ -337,13 +341,13 @@ def test_words_from_other_websites(rig):
         assert (frame.text, frame.encoding) == (words, Encoding.UTF8)
         assert words.encode() in file.read_bytes()
         assert not ID3(file).getall("SYLT")  # so a player shows plain text, and doesn't scroll by itself
-    assert lyrics_in(rig, 2) == (LRC, [("The first line", 500), ("The second line", 1250)])
-    assert lyrics_in(rig, 3) == ("", [])
+    assert lyrics_in(rig, 3) == (LRC, [("The first line", 500), ("The second line", 1250)])
+    assert lyrics_in(rig, 4) == ("", [])
 
     # They are still known after a restart, and the user's own lyrics can take their place.
     rig.close()
     rig.open()
-    assert [t["lyrics"] for t in rig.queue.describe()] == ["ovh", "netease", "lrclib", "none"]
+    assert [t["lyrics"] for t in rig.queue.describe()] == ["ovh", "netease", "kugou", "lrclib", "none"]
     track_id = rig.track(0)["id"]
     assert rig.call("lyrics", track_id=track_id) == {"result": WORDS["song0000001"]}
     rig.call("save_lyrics", track_id=track_id, text=LRC)
@@ -355,9 +359,9 @@ def test_words_from_other_websites(rig):
 
 @pytest.mark.parametrize("trouble", ["refuses", "too much", "hangs", "drips", "nonsense"])
 def test_other_websites_never_hold_up_the_queue(rig, monkeypatch, trouble):
-    monkeypatch.setattr("converter.websites._SECONDS_PER_SONG", 0.5)
+    monkeypatch.setattr("converter.websites._SECONDS_PER_SONG", 0.4)
     rig.youtube.lyrics = []
-    rig.youtube.website_trouble = {"ovh": trouble, "netease": trouble}
+    rig.youtube.website_trouble = dict.fromkeys(rig.youtube.websites, trouble)
     seconds_lost = []
     look = rig.queue._look_for_lyrics
 
@@ -368,11 +372,11 @@ def test_other_websites_never_hold_up_the_queue(rig, monkeypatch, trouble):
         return found
 
     monkeypatch.setattr(rig.queue, "_look_for_lyrics", measure)
-    convert(rig, "song0000001", "song0000002", "song0000003", "song0000004")
+    convert(rig, "song0000001", "song0000003", "song0000004", "nothumb0001")
     assert [(t["status"], t["lyrics"]) for t in rig.queue.describe()] == [("ready", "none")] * 4
-    assert max(seconds_lost[:2]) < 1.5
-    assert max(seconds_lost[2:]) < 0.4  # by now they are left alone
-    assert rig.track(3)["lyrics_note"].startswith("lyrics.ovh and NetEase didn’t answer.")
+    assert max(seconds_lost[:2]) < 1.7
+    assert max(seconds_lost[2:]) < 0.35  # by now they are left alone
+    assert rig.track(3)["lyrics_note"].startswith("NetEase, KuGou and lyrics.ovh didn’t answer.")
 
     # A search by hand asks them again, and so does the queue after the phone was offline.
     rig.youtube.website_trouble = {}

@@ -18,7 +18,7 @@ from .lrclib import Lrclib
 from .lyrics import Kind, LyricsFinder
 from .settings import BITRATES, SettingsStore
 from .tools import Toolbox, link_programs
-from .websites import LyricsOvh, NetEase, Website
+from .websites import KuGou, LyricsOvh, NetEase, Website
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,11 @@ class App:
         self.engine = Engine(private / "yt-dlp", on_change=lambda: self.queue.refresh())
         self.downloader = Downloader(self.engine, self.toolbox.js_engine, cache=private / "yt-dlp-cache")
         self.lrclib = Lrclib(version)
-        self.websites: dict[Kind, Website] = {Kind.OVH: LyricsOvh(version), Kind.NETEASE: NetEase(version)}
+        self.websites: dict[Kind, Website] = {
+            Kind.NETEASE: NetEase(version),
+            Kind.KUGOU: KuGou(version),
+            Kind.OVH: LyricsOvh(version),
+        }
         self.queue = Queue(
             self.downloader,
             LyricsFinder(self.lrclib, self.websites),
