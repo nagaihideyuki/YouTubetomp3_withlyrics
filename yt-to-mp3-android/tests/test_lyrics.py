@@ -18,6 +18,7 @@ from .fake_youtube import lyrics
 TIMES = "[00:01.00]The first line\n[00:02.00]The second line"
 ASIAN = "[00:01.00]一行目\n[00:02.00]二行目"
 WORDS = "The first line of the song\nThe second line of the song"
+SYNCED = "[00:01.00]The first line of the song\n[00:02.00]The second line of the song"
 
 
 def timed(words: str) -> str:
@@ -210,16 +211,38 @@ def test_other_websites_are_the_last_choice(find, youtube):
     captions = ("[00:01.00]caption", "")
     assert find("Song", "Singer", 200, lyrics("Song", "Singer", TIMES, seconds=200)).kind == Kind.LRCLIB
     assert find("Song", "Singer", 200, captions=captions).kind == Kind.YOUTUBE
-    assert find("Song", "Singer", 200, lyrics("Song", "Singer", plain=WORDS, seconds=200)).kind == Kind.PLAIN
     assert youtube.website_requests == []
 
     for kind, source in [(Kind.NETEASE, "NetEase"), (Kind.KUGOU, "KuGou"), (Kind.OVH, "ovh")]:
-        youtube.website_requests.clear()
         found = find("Song", "Singer", 200, captions=("", ""))
         assert (found.kind, found.text) == (kind, f"{WORDS} from {source}")
-        assert youtube.website_requests[-1][1] == kind  # it doesn't go on once it has them
         youtube.websites[kind] = []
     assert find("Song", "Singer", 200, captions=("", "")).kind == Kind.NONE
+
+
+@pytest.mark.parametrize(
+    ("lrclib", "netease", "kugou", "kind"),
+    [
+        (WORDS, SYNCED, SYNCED, Kind.NETEASE_SYNCED),
+        (WORDS, WORDS, SYNCED, Kind.KUGOU_SYNCED),
+        (WORDS, WORDS, WORDS, Kind.PLAIN),
+        ("", SYNCED, SYNCED, Kind.NETEASE_SYNCED),
+        ("", WORDS, SYNCED, Kind.KUGOU_SYNCED),
+        ("", "", SYNCED, Kind.KUGOU_SYNCED),
+        ("", WORDS, WORDS, Kind.NETEASE),
+        ("", "", WORDS, Kind.KUGOU),
+    ],
+)
+def test_words_without_times_are_only_taken_if_nobody_has_times(find, youtube, lrclib, netease, kugou, kind):
+    youtube.websites = {
+        "netease": [lyrics("Song", "Singer", netease, seconds=200)],
+        "kugou": [lyrics("Song", "Singer", kugou, seconds=200)],
+        "ovh": [lyrics("Song", "Singer", plain=WORDS)],
+    }
+    found = find("Song", "Singer", 200, lyrics("Song", "Singer", plain=lrclib, seconds=200), captions=("", ""))
+    assert (found.kind, found.text) == (kind, SYNCED if kind.endswith("synced") else WORDS)
+    asked = list(dict.fromkeys(website for _, website, _, _ in youtube.website_requests))
+    assert asked == (["netease"] if kind == Kind.NETEASE_SYNCED else ["netease", "kugou"])  # lyrics.ovh never has times
 
 
 @pytest.mark.parametrize("similar", [("Square Song", "Singer"), ("Song", "Singer Kim")])
@@ -277,10 +300,17 @@ def test_the_note_says_if_there_may_be_better_ones(find, youtube):
     youtube.website_trouble["netease"] = "refuses"  # that is no reason to stop
     found = find("Song", "Singer", 200, captions=("", ""))
     assert found.kind == Kind.OVH
-    assert found.note.endswith("so check the words.")
+    assert found.note.endswith("so check the words. NetEase, which may have times for it, didn’t answer.")
+    found = find("Song", "Singer", 200, lyrics("Song", "Singer", plain=WORDS, seconds=200), captions=("", ""))
+    assert (found.kind, found.note) == (
+        Kind.PLAIN,
+        "LRCLIB has the words of this song, but no times. NetEase, which may have times for it, didn’t answer.",
+    )
     youtube.lyrics_refusal = (500, {})
     found = find("Song", "Singer", 200, captions=("", ""))
-    assert found.note.endswith("so check the words. LRCLIB, which has lyrics with times, didn’t answer.")
+    assert found.note.endswith("so check the words. LRCLIB and NetEase, which may have times for it, didn’t answer.")
+    youtube.websites["kugou"] = [lyrics("Song", "Singer", SYNCED, seconds=200)]
+    assert find("Song", "Singer", 200, captions=("", "")).note == "KuGou lists it as “Song” by Singer."
 
 
 def test_automatic_captions_only_if_wanted(find):

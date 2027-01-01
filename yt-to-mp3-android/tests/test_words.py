@@ -1,9 +1,9 @@
-"""Plain lyrics from websites: what isn't sung goes, everything else stays."""
+"""Lyrics from websites: what isn't sung goes, everything else stays."""
 
 import pytest
 
 from converter.lrc import tidy, timed_lines
-from converter.words import are_lyrics, clean_words
+from converter.words import are_lyrics, clean_words, times_of
 
 
 @pytest.mark.parametrize(
@@ -74,6 +74,9 @@ from converter.words import are_lyrics, clean_words
         ),
         ("Lyrics by A\nMusic & Arranged by B\nOne\nTwo", "One\nTwo"),
         ("One\nTwo\n\nWritten by: A, B\nLyrics and music by: C\n【未经著作权人许可 不得翻唱】", "One\nTwo"),
+        ("「未经著作权人许可. 不得翻唱翻录或使用」\n专辑：A\nArtist: B\nOne\nTwo\n演奏 : C\n主唱：D", "One\nTwo"),
+        ("Song Title：A\nComposers: B, C\nProducers: D\nOne\nTwo\n器乐 : E", "One\nTwo"),
+        ("《控制》\n读《红楼梦》\n二行", "读《红楼梦》\n二行"),
         ('{"t":0,"c":[{"tx":"作词: "},{"tx":"A"}]}\n[00:01.00]One', "One"),
         ("[00:05.22]sha256:a681305ff19a71b95e63dab8752659afc5ba7aa9c67a19b4e35aec9c3d0898e1", ""),
     ],
@@ -110,6 +113,38 @@ def test_what_goes(text, cleaned):
 )
 def test_what_stays(text):
     assert clean_words(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        (
+            "[00:00.00]作词：A\n[00:01.00]作曲：B\n[00:02.00]\n[00:03.00]One\n[00:04.00]\n[00:05.00]Two\n[00:06.00]\n"
+            "[00:07.00]\n[00:08.00]录音：C",
+            [(3000, "One"), (4000, ""), (5000, "Two"), (6000, "")],  # with the pause, and the end
+        ),
+        (
+            "[00:01.00]One\n[00:02.00][00:04.00]Chorus\n[00:03.00]Two",
+            [(1000, "One"), (2000, "Chorus"), (3000, "Two"), (4000, "Chorus")],
+        ),
+        (
+            "[00:01.00]A\n[00:02.00]https://www.example.com\n[00:03.00]A\n[00:04.00]B",
+            [(1000, "A"), (3000, "A"), (4000, "B")],
+        ),
+        (
+            "[00:01.00]<00:01.00>One  <00:01.50>two\n[00:02.00]It&apos;s <i>three</i>",
+            [(1000, "One two"), (2000, "It's three")],
+        ),
+        ("[00:01.00]一行　目\n[00:02.00]二行　目", [(1000, "一行　目"), (2000, "二行　目")]),  # with the wide space
+        ("[offset:500]\n[00:01.00]One\n[00:02.00]Two", [(500, "One"), (1500, "Two")]),
+        ("[00:01.00]One\nTwo", []),
+        ("[00:03.00]One\n[00:02.00]Two", []),  # which of the two is wrong?
+        ("One\nTwo", []),
+        ("", []),
+    ],
+)
+def test_cleaned_words_get_their_times_back(text, lines):
+    assert times_of(clean_words(text), text) == lines
 
 
 @pytest.mark.parametrize(

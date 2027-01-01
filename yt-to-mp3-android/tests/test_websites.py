@@ -1,4 +1,4 @@
-"""Asking other websites for the words of a song: the right one, in time, and without bothering them."""
+"""Asking other websites for the lyrics of a song: the right one, in time, and without bothering them."""
 
 import time
 
@@ -12,9 +12,10 @@ from .fake_youtube import lyrics
 
 WORDS = "The first line of the song\nThe second line of the song"
 ASIAN = "一行目の歌詞はここにあります\n二行目の歌詞はここにあります"
-TIMED = "[00:00.00] 作词 : Writer\n[00:00.50] 作曲 : Composer\n" + "\n".join(
-    f"[00:01.00]{line}" for line in WORDS.split("\n")
-)
+CREDITS = "[00:00.00] 作词 : Writer\n[00:00.50] 作曲 : Composer\n"
+SAME_TIME = CREDITS + "\n".join(f"[00:01.00]{line}" for line in WORDS.split("\n"))  # which says nothing
+LRC = "[00:12.30]The first line of the song\n[00:16.00]The second line of the song"
+NO_TIMES = ", but has no times that fit this recording."
 
 
 @pytest.fixture
@@ -138,12 +139,12 @@ def test_a_music_service(service, youtube):
             lyrics("Song", "Somebody Else", "[00:01.00]Not these words, they are from another singer", seconds=200),
             lyrics("Song of Songs", "Singer", "[00:01.00]Not these words, they are from another song", seconds=200),
             lyrics("Song (Live)", "Singer", "[00:01.00]Not these words, the length differs more", seconds=300),
-            lyrics("Song", "Singer, Guest", TIMED, seconds=203),
+            lyrics("Song", "Singer, Guest", CREDITS + LRC, seconds=203),
         ],
     )
     others = [Names("Square Song", "Singer")]
     found = find(service, "Song", "Singer", others)
-    assert (found.text, found.note) == (WORDS, f"{service.name} lists it as “Song” by Singer, Guest.")
+    assert found == Words(WORDS, f"{service.name} lists it as “Song” by Singer, Guest{NO_TIMES}")
     assert others == [
         Names("Square Song", "Singer"),
         Names("Song", "Somebody Else"),
@@ -189,7 +190,7 @@ def test_artists_in_other_letters_are_known_by_title_and_length(service, youtube
     if is_it:
         assert found.text == ASIAN
         assert found.note.endswith(
-            f"by {listed[0][1]}. Only the title and length could be compared, so check the words."
+            f"by {listed[0][1]}{NO_TIMES} Only the title and length could be compared, so check the words."
         )
     else:
         assert found is None
@@ -203,7 +204,7 @@ def test_a_name_that_can_be_compared_is_better_than_the_length(service, youtube)
     ]
     youtube.websites = dict.fromkeys(youtube.websites, versions)
     found = find(service, "晴れた日", "Singer")
-    assert (found.text, found.note) == (ASIAN, f"{service.name} lists it as “晴れた日” by Singer.")
+    assert (found.text, found.note) == (ASIAN, f"{service.name} lists it as “晴れた日” by Singer{NO_TIMES}")
 
 
 @pytest.mark.parametrize(
@@ -213,7 +214,7 @@ def test_a_version_without_words_is_passed_over(service, youtube, nothing):
     empty = lyrics("Song", "Singer", nothing, seconds=200)
     youtube.websites = dict.fromkeys(youtube.websites, [empty])
     assert find(service, "Song", "Singer") is None
-    youtube.websites = dict.fromkeys(youtube.websites, [empty, lyrics("Song", "Singer", TIMED, seconds=210)])
+    youtube.websites = dict.fromkeys(youtube.websites, [empty, lyrics("Song", "Singer", LRC, seconds=210)])
     assert find(service, "Song", "Singer").text == WORDS
 
 
@@ -238,6 +239,80 @@ def test_the_name_of_the_song_above_its_words(service, youtube, heading, stays):
     assert find(service, "Song", "Singer").text == (f"{heading}\n{WORDS}" if stays else WORDS)
 
 
+def test_lyrics_with_times(service, youtube):
+    text = (
+        f"{CREDITS}[00:01.00]Song - Singer\n[00:10.123]The first line of the song\n[00:14.50]\n"
+        "[00:20.5]The second\u3000line of the song\n[00:24.00]\n[00:25.00]\n[03:10.00]制作人：Producer"
+    )
+    youtube.websites = dict.fromkeys(youtube.websites, [lyrics("Song", "Singer", text, seconds=200)])
+    found = find(service, "Song", "Singer")
+    assert found.synced
+    assert found.note == f"{service.name} lists it as “Song” by Singer."
+    assert found.text.split("\n") == [
+        "[00:10.12]The first line of the song",
+        "[00:14.50]",  # a pause
+        "[00:20.50]The second\u3000line of the song",
+        "[00:24.00]",  # the end of the last line
+    ]
+
+
+@pytest.mark.parametrize(
+    ("wanted", "listed", "seconds", "are_right"),
+    [
+        ("Song", "Song", 200.9, True),
+        ("Song", "Song", 202.5, True),
+        ("Song", "Song", 198, True),
+        ("Song", "Song", 197, False),
+        ("Song", "Song (Live)", 200, False),
+        ("Song", "Song (2017演唱会Live版)", 200, False),
+        ("Song", "Song (现场)", 200, False),
+        ("Song", "Song (伴奏)", 200, False),
+        ("Song (Live)", "Song", 200, False),
+        ("Song (Live)", "Song (北京演唱会现场版)", 200, True),
+        ("Alive", "Alive (Remastered 2009)", 200, True),
+        ("Alive", "Alive (Live版)", 200, False),
+    ],
+)
+def test_times_belong_to_one_recording(service, youtube, wanted, listed, seconds, are_right):
+    youtube.websites = dict.fromkeys(youtube.websites, [lyrics(listed, "Singer", LRC, seconds=seconds)])
+    found = find(service, wanted, "Singer")
+    assert (found.synced, found.text) == (are_right, LRC if are_right else WORDS)
+    assert found.note == f"{service.name} lists it as “{listed}” by Singer{'.' if are_right else NO_TIMES}"
+
+
+def test_the_recording_with_the_right_times_comes_first(service, youtube):
+    concert = lyrics("Song (Live)", "Singer", "[00:30.00]The song at the concert\n[00:40.00]and its end", seconds=200)
+    versions = [concert, {**concert, "duration": 201.0}, lyrics("Song", "Singer", LRC, seconds=202)]
+    youtube.websites = dict.fromkeys(youtube.websites, versions)
+    assert (find(service, "Song", "Singer").synced, find(service, "Song", "Singer").text) == (True, LRC)
+    found = find(service, "Song (Live)", "Singer")
+    assert (found.synced, found.text) == (True, concert["syncedLyrics"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        WORDS,
+        SAME_TIME,
+        LRC.replace("[00:16.00]", ""),  # one line has none
+        LRC.replace("[00:16.00]", "[03:21.00]"),  # after the end of the song
+        LRC.replace("[00:16.00]", "[00:02.00]"),  # before the line above it
+    ],
+)
+def test_times_that_cannot_be_right_are_left_out(service, youtube, text):
+    youtube.websites = dict.fromkeys(youtube.websites, [lyrics("Song", "Singer", text, seconds=200)])
+    found = find(service, "Song", "Singer")
+    assert found == Words(WORDS, f"{service.name} lists it as “Song” by Singer{NO_TIMES}")
+
+
+def test_times_of_an_artist_in_other_letters(service, youtube):
+    lrc = "[00:12.30]一行目の歌詞はここにあります\n[00:16.00]二行目の歌詞はここにあります"
+    youtube.websites = dict.fromkeys(youtube.websites, [lyrics("晴れた日", "柴田聡子", lrc, seconds=200)])
+    found = find(service, "晴れた日", "Shibata Satoko")
+    assert (found.synced, found.text) == (True, lrc)
+    assert found.note.endswith("by 柴田聡子. Only the title and length could be compared, so check the words.")
+
+
 @pytest.mark.parametrize(
     ("listed", "is_it"),
     [
@@ -247,7 +322,7 @@ def test_the_name_of_the_song_above_its_words(service, youtube, heading, stays):
     ],
 )
 def test_kugou_has_lyrics_of_other_songs(kugou, youtube, listed, is_it):
-    youtube.websites["kugou"] = [{**lyrics("Song", "Singer", TIMED, seconds=200), "listed": listed}]
+    youtube.websites["kugou"] = [{**lyrics("Song", "Singer", SAME_TIME, seconds=200), "listed": listed}]
     found = find(kugou, "Song", "Singer")
     assert (found and found.text) == (WORDS if is_it else None)
 
@@ -270,7 +345,7 @@ def test_netease_writes_chinese_in_its_own_way(netease, youtube, monkeypatch, wa
     }
     monkeypatch.setattr(youtube, "_answer_as_netease", lambda path: answers[path.split("/")[1]])
     found = find(netease, *wanted)
-    assert (found.text, found.note) == (ASIAN, "NetEase lists it as “{}” by {}.".format(*listed))
+    assert (found.text, found.note) == (ASIAN, "NetEase lists it as “{}” by {}".format(*listed) + NO_TIMES)
     assert find(netease, "告白", "周杰倫") is None
 
 
@@ -361,7 +436,7 @@ def test_too_many_requests_mean_a_break_at_once(ovh, youtube):
 
 def test_requests_keep_a_pause(netease, youtube, monkeypatch):
     monkeypatch.setattr(websites, "_PAUSE_SECONDS", 0.3)
-    youtube.websites["netease"] = [lyrics("Song", "Singer", TIMED, seconds=200)]
+    youtube.websites["netease"] = [lyrics("Song", "Singer", LRC, seconds=200)]
     for _ in range(2):
         find(netease, "Song", "Singer")
     times = [when for when, *_ in youtube.website_requests]

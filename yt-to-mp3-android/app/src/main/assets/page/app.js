@@ -232,6 +232,8 @@ const LYRICS = {
   unknown: "Lyrics",
   lrclib: "Synced (LRCLIB)",
   youtube: "Synced (YouTube)",
+  netease_synced: "Synced (NetEase)",
+  kugou_synced: "Synced (KuGou)",
   plain: "Plain (LRCLIB)",
   netease: "Plain (NetEase)",
   kugou: "Plain (KuGou)",
@@ -622,6 +624,7 @@ $("#search-lyrics").addEventListener("click", async () => {
   if (found.text) {
     mine.found = found;
     putLyrics(found.text);
+    if (!lyricsChanged()) toast(`Found the same lyrics again. ${found.note}`); // otherwise nothing would seem to happen
   } else {
     renderLyrics();
     toast(found.note);

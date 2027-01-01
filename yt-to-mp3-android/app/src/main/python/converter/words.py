@@ -1,6 +1,7 @@
 """Turn what lyrics websites answer into plain lyrics: only what is sung, one line after the other.
 
-Letters of any language stay as they are. What goes is markup, notices of the website and times.
+Letters of any language stay as they are. What goes is markup, notices of the website and times. Where the times
+are wanted too, the finished lines can get them back.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 import html
 import re
 
-from .lrc import tidy, words_only
+from .lrc import tidy, timed_lines, words_only
 
 # --- Markup ------------------------------------------------------------------------
 
@@ -42,6 +43,8 @@ _NOTICE = re.compile(
        |\W*this\ lyrics\ is\ not\ for\ commercial\ use\b.*
        |lyrics\ (?:licensed|powered|provided)\b.*\bby\b.*
        |submit\ corrections
+       |.*著作[权權]人.*  # "Not without permission of the copyright holder", above or between the words
+       |《[^《》]*》  # the title of the song or of a part of it
        |(?:https?://|www\.)\S+
        |sha256:\w+  # somebody has put these into LRCLIB instead of lyrics
        |\{"t":.*\}""",
@@ -58,19 +61,19 @@ _CREDIT_IN_ASIAN = re.compile(
     r"""[^:：]{0,60}(?:  # one of these words is enough
         (?:[词詞曲]|鼓)[人者手]?(?=[\s/／、:：])
        |[制製]作|[监監][制製唱]|出品|[发發]行|推[广廣]|宣[传傳]|[统統][筹籌]|[策企][划劃]|[录錄]音|混音|母[带帶]
-       |和[声聲音]|童[声聲]|人[声聲]|配唱|[编編][写寫程辑輯]|吉他|[贝貝][斯司]|[键鍵][盘盤]|[钢鋼]琴|提琴|小[号號]
-       |弦[乐樂]|[乐樂]器|打[击擊]|合成器|音[效频頻]|[设設][计計]|插[画畫]|封面|[厂廠]牌|公司|[经經][纪紀]|版[权權]
-       |助理|[原翻演]唱|歌手|感[谢謝]|[鸣鳴][谢謝]|작사|작곡|편곡
+       |和[声聲音]|童[声聲]|人[声聲]|配唱|[编編][写寫程辑輯]|[专專][辑輯]|吉他|[贝貝][斯司]|[键鍵][盘盤]|[钢鋼]琴|提琴|小[号號]
+       |弦[乐樂]|[乐樂]器|器[乐樂]|演奏|打[击擊]|合成器|音[效频頻]|[设設][计計]|插[画畫]|封面|[厂廠]牌|公司|[经經][纪紀]|版[权權]
+       |助理|[原翻演主]唱|歌手|感[谢謝]|[鸣鳴][谢謝]|작사|작곡|편곡
        )[^:：]{0,60}[:：]""",
     re.X,
 )
 _SPACED_OUT = re.compile(r"(?<=[\u3400-\u9fff])[^\S\n]+(?=[\u3400-\u9fff])")  # "编    曲：李志"
 
 # "Lyrics by: …", "Background Vocals: …". Here the whole label must be made of such words.
-_ENGLISH_ROLE = r"""(?:lyric(?:s|ist)?|words|music|compos(?:er|ed)|arrang(?:er|ed|ement)|produc(?:er|ed|tion)
+_ENGLISH_ROLE = r"""(?:lyric(?:s|ists?)?|words|music|compos(?:ers?|ed)|arrang(?:ers?|ed|ements?)|produc(?:ers?|ed|tion)
     |(?:song)?writ(?:ers?|ten)|vocals?|guitars?|bass|drums?|percussion|piano|keyboards?|synthesizers?|strings|violin
     |cello|programm(?:ed|ing)|mix(?:ed|ing)?|master(?:ed|ing)|record(?:ed|ing)|engineer(?:s|ed)?|edit(?:ed|or|ing)
-    |studio|publisher|OP|SP|ISRC)\b[\s/&,、.-]*"""
+    |studio|publisher|songs?|title|artists?|album|OP|SP|ISRC)\b[\s/&,、.-]*"""
 _ENGLISH_ROLES = (
     rf"(?:{_ENGLISH_ROLE}|(?:additional|and|assistant|backing|background|executive|lead)\b\s*)*{_ENGLISH_ROLE}"
 )
@@ -99,10 +102,30 @@ def clean_words(text: str) -> str:
     text = _GENIUS_START.sub("", text)
     text = _GENIUS_END.sub("", _GENIUS_BETWEEN.sub("\n", text))
     lines = [" ".join(re.split(r"[^\S\u3000]+", line)).strip() for line in _without_times(text).splitlines()]
-    lines = [line for line in lines if not (_NOTICE.fullmatch(line) or _ABOUT_THE_FILE.fullmatch(line))]
+    lines = [line for line in lines if not _is_notice(line)]
     start = _count_credits(lines)
     end = len(lines) - _count_credits(lines[start:][::-1])
     return _without_gaps(lines[start:end])
+
+
+def times_of(words: str, text: str) -> list[tuple[int, str]]:
+    """The cleaned words of this text, each line with its time in milliseconds. Empty if one of them has none.
+
+    Lines without words are pauses.
+    """
+    lines = [(time, line) for time, line in timed_lines(tidy(_without_markup(text))) if not _is_notice(line)]
+    sung = [number for number, (_, line) in enumerate(lines) if line]
+    cleaned = [line for line in words.splitlines() if line]
+    # Only the first and the last lines have been cut off, such as credits. So the others still follow each other.
+    for start in range(len(sung) - len(cleaned) + 1):
+        numbers = sung[start : start + len(cleaned)]
+        if numbers and [lines[number][1] for number in numbers] == [" ".join(line.split()) for line in cleaned]:
+            spelled = dict(zip(numbers, cleaned, strict=True))
+            end = numbers[-1] + 1
+            if end < len(lines) and not lines[end][1]:
+                end += 1
+            return [(lines[number][0], spelled.get(number, "")) for number in range(numbers[0], end)]
+    return []
 
 
 def are_lyrics(text: str) -> bool:
@@ -110,6 +133,10 @@ def are_lyrics(text: str) -> bool:
     if len(re.findall(r"[^\W\d_]", text)) < _SHORTEST_LYRICS:
         return False
     return len(text) > _LONGEST_NOTICE or not _NO_LYRICS.search(text)
+
+
+def _is_notice(line: str) -> bool:
+    return bool(_NOTICE.fullmatch(line) or _ABOUT_THE_FILE.fullmatch(line))
 
 
 def _without_markup(text: str) -> str:

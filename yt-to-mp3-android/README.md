@@ -36,27 +36,29 @@ Clearing the list never deletes an MP3.
 
 ## Lyrics
 
-The badge under each song says which lyrics are in its MP3. The app asks these sources one after the other and takes the
-first lyrics it gets, so plain ones only come if nobody has synced ones:
+The badge under each song says which lyrics are in its MP3. The app asks these sources one after the other. It takes the
+first synced lyrics it gets, and plain ones only if nobody has synced ones:
 
 | Badge | Where they come from |
 |---|---|
 | Synced (LRCLIB) | [LRCLIB](https://lrclib.net), a free collection that anyone can add to |
 | Synced (YouTube) | The captions somebody wrote for the video, in the language of the song |
-| Plain (LRCLIB) | LRCLIB too, but it has no times that fit this video |
-| Plain (NetEase) | [NetEase](https://music.163.com), a music service from China that also has many songs from elsewhere |
-| Plain (KuGou) | [KuGou](https://www.kugou.com), another one, with other songs |
-| Plain (lyrics.ovh) | [lyrics.ovh](https://lyrics.ovh), which looks at other lyrics websites. It doesn’t say which song it found, so check the words |
+| Synced (NetEase) | [NetEase](https://music.163.com), a music service from China that also has many songs from elsewhere |
+| Synced (KuGou) | [KuGou](https://www.kugou.com), another one, with other songs |
+| Plain (LRCLIB), Plain (NetEase), Plain (KuGou) | One of these three has the words, but nobody has times that fit this video |
+| Plain (lyrics.ovh) | [lyrics.ovh](https://lyrics.ovh), which looks at other lyrics websites. It never has times, and doesn’t say which song it found, so check the words |
 | No Lyrics | Nobody has them, or you skipped them |
 | Manual | You |
 
 A song without lyrics is converted all the same. Tap its badge to search again, to paste lyrics, or to open an `.lrc` file
 from the phone. Saving puts them into the finished MP3 without downloading the song again. Plain lyrics can be replaced by
-synced ones in the same way.
+synced ones in the same way. For songs from an older version of this app, Search often finds some.
 
 - **Times only fit the same recording.** A music video can have an intro that the album version lacks. The app takes times
-  only from a version that is at most 5 seconds longer or shorter than the video, and not from a live version, remix or
-  cover of the song.
+  only from a version that is about as long as the video: at most 5 seconds longer or shorter on LRCLIB, 2.5 seconds on
+  NetEase and KuGou. It doesn’t take them from a live version, remix or cover of the song.
+- **Some times are wrong all the same,** because nobody checks them. In a test with 183 songs, those from NetEase and KuGou
+  were less than 2 seconds away from LRCLIB’s for 168.
 - **If all lines come too early or too late,** add a line such as `[offset:-2500]` at the top and save. The app then moves
   all of them, here to 2.5 seconds later. Without the minus they come earlier.
 - **YouTube’s automatic captions** are off, because they are often wrong. Turn them on in Settings as a last resort.
@@ -66,8 +68,8 @@ synced ones in the same way.
 - **The right song** is found by title and artist. NetEase and KuGou often write an artist in other letters, such as
   宋冬野 for “Song Dongye”. Then the title and the length must be the same, and a note above the lyrics tells you to check
   the words. lyrics.ovh can only compare Latin letters, so it isn’t asked for other songs.
-- **Plain lyrics are cleaned up:** HTML, extra blank lines, times, and notices such as “12 Contributors” or “Embed” go.
-  Letters of all languages stay.
+- **Lyrics from these websites are cleaned up:** HTML, extra blank lines, the names of composers and the like, and notices
+  such as “12 Contributors” or “Embed” go. Letters of all languages stay.
 - **In the MP3** synced lyrics are saved twice, in UTF-8: as LRC text (`USLT`) and as timed lines (`SYLT`). Whether they
   scroll along depends on your music player. Plain ones are only saved as `USLT`, so no player tries to scroll them.
 
@@ -82,9 +84,10 @@ synced ones in the same way.
 - **Offline**, songs wait and continue by themselves.
 - **What it connects to:** YouTube, and PyPI for new versions of yt-dlp (`pypi.org`, and `files.pythonhosted.org` for the
   file itself). For lyrics, LRCLIB (`lrclib.net`) gets the title, artist and length of each song. If neither LRCLIB nor the
-  video has any, three others get the title and artist, one after the other until one has the song: NetEase
-  (`music.163.com`) and KuGou (`mobileservice.kugou.com`, `lyrics.kugou.com`), both in China, and lyrics.ovh
-  (`api.lyrics.ovh`). Nothing else. With “Auto-embed synced lyrics” off, all four are only asked when you tap Search.
+  video has synced ones, NetEase (`music.163.com`) gets the title and artist. If it has none either, so does KuGou
+  (`mobileservice.kugou.com`, `lyrics.kugou.com`). Both are in China. If nobody has the words by then, lyrics.ovh
+  (`api.lyrics.ovh`) is the last one. Nothing else. With “Auto-embed synced lyrics” off, all four are only asked when you
+  tap Search.
 - Age-restricted, private and members-only videos don’t work, because they need an account.
 
 ## Build it yourself

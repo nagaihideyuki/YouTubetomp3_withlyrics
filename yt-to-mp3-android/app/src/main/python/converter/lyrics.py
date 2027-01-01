@@ -1,6 +1,6 @@
-"""Find the lyrics of a song: first on LRCLIB, then in the captions of the video.
+"""Find the lyrics of a song: first on LRCLIB, then in the captions of the video, then on other websites.
 
-If neither has any with times, only the words are left: those from LRCLIB, or else from other websites.
+If nobody has any with times, only the words are left: those from LRCLIB, or else from the other websites.
 """
 
 from __future__ import annotations
@@ -32,12 +32,17 @@ _OTHER_NAME = 2
 class Kind(StrEnum):
     LRCLIB = "lrclib"  # with times, from LRCLIB
     YOUTUBE = "youtube"  # with times, from the captions of the video
+    NETEASE_SYNCED = "netease_synced"  # with times, from NetEase
+    KUGOU_SYNCED = "kugou_synced"  # with times, from KuGou
     PLAIN = "plain"  # only the words, from LRCLIB
     NETEASE = "netease"  # only the words, from NetEase
     KUGOU = "kugou"  # only the words, from KuGou
     OVH = "ovh"  # only the words, from lyrics.ovh
     MANUAL = "manual"  # from the user
     NONE = "none"
+
+
+_WITH_TIMES = {Kind.NETEASE: Kind.NETEASE_SYNCED, Kind.KUGOU: Kind.KUGOU_SYNCED}
 
 
 @dataclass(frozen=True)
@@ -49,7 +54,7 @@ class Lyrics:
 
 class LyricsFinder:
     def __init__(self, lrclib: Lrclib, websites: dict[Kind, Website]) -> None:
-        """websites: where to look for the words of a song that LRCLIB doesn't have, in this order."""
+        """websites: where else to look, in this order. Each one with the kind of its lyrics that have no times."""
         self._lrclib = lrclib
         self._websites = websites
 
@@ -94,11 +99,10 @@ class LyricsFinder:
 
         if "instrumental" in names[0].title.casefold():
             return Lyrics(Kind.NONE, note="This is an instrumental version, going by its title.")
-        if words := _words_from_lrclib(versions, names[0], seconds):
-            return words
-        if any(version.instrumental for version in versions):
+        words = _words_from_lrclib(versions, names[0], seconds)
+        if not words and any(version.instrumental for version in versions):
             return Lyrics(Kind.NONE, note="LRCLIB lists this song as instrumental.")
-        return self._ask_websites(names, seconds, others, silent)
+        return self._ask_websites(names, seconds, others, silent, words)
 
     def look_again(self) -> None:
         """Ask everyone the next time, also the websites that didn't answer before."""
@@ -134,20 +138,31 @@ class LyricsFinder:
                         same = _versions(found, name)
                         yield name, same, [Names(other.title, other.artist) for other in found if other not in same]
 
-    def _ask_websites(self, names: list[Names], seconds: float, others: list[Names], silent: list[str]) -> Lyrics:
-        """The words from the first website that has them. Otherwise the note says who didn't answer."""
+    def _ask_websites(
+        self, names: list[Names], seconds: float, others: list[Names], silent: list[str], words: Lyrics | None
+    ) -> Lyrics:
+        """Lyrics with times from the first website that has them. Otherwise the words, if anybody has those.
+
+        words: what LRCLIB has. If there is nothing at all, the note says who didn't answer.
+        """
         # Where a title can be read in two ways, the second one is only offered with good reason.
         guesses = list(dict.fromkeys(guess for name in names for guess in reversed(readings(name))))
         for kind, website in self._websites.items():
+            if words and not website.has_times:
+                continue
             try:
-                words = website.find(guesses, seconds, others)
+                found = website.find(guesses, seconds, others)
             except WebsiteError as error:
                 log.warning("Couldn't ask %s for %s: %s", website.name, names[0], error)
                 silent.append(website.name)
                 continue
-            if words:
-                no_times = " LRCLIB, which has lyrics with times, didn’t answer." if "LRCLIB" in silent else ""
-                return Lyrics(kind, words.text, words.note + no_times)
+            if found and found.synced:
+                return Lyrics(_WITH_TIMES[kind], found.text, found.note)
+            if found and not words:
+                words = Lyrics(kind, found.text, found.note)
+        if words:
+            better = f" {_list(silent)}, which may have times for it, didn’t answer." if silent else ""
+            return Lyrics(words.kind, words.text, words.note + better)
 
         if not silent:
             note = "The lyrics websites don’t have this song, and YouTube has no captions known to be in its language."

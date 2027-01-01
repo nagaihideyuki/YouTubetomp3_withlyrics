@@ -325,8 +325,9 @@ def test_words_from_other_websites(rig):
         song: "[ar:Singer]\n" + "\n".join(f"[00:0{n}.00]{line}" for n, line in enumerate(words.split("\n")))
         for song, words in WORDS.items()
     }
-    rig.youtube.websites["netease"] = [lyrics("夜に駆ける", "YOASOBI", timed["song0000002"])]
-    rig.youtube.websites["kugou"] = [lyrics("Song", "No Thumb", timed["nothumb0001"])]
+    # The times of these are for longer recordings.
+    rig.youtube.websites["netease"] = [lyrics("夜に駆ける", "YOASOBI", timed["song0000002"], seconds=6)]
+    rig.youtube.websites["kugou"] = [lyrics("Song", "No Thumb", timed["nothumb0001"], seconds=6)]
     convert(rig, "song0000001", "song0000002", "nothumb0001", "song0000003", "expired0001")
     assert [(t["status"], t["lyrics"]) for t in rig.queue.describe()] == [
         ("ready", "ovh"),
@@ -355,6 +356,36 @@ def test_words_from_other_websites(rig):
         "manual",
         [("The first line", 500), ("The second line", 1250)],
     )
+
+
+def test_lyrics_with_times_from_other_websites(rig):
+    netease = "[00:00.50]沈むように　溶けてゆくように\n[00:01.00]\n[00:01.25]二人だけの空が広がる夜に"
+    kugou = "[00:00.50]Она сказала: «До встречи, мой друг»\n[00:01.25]너 때문에 많이도 울었어"
+    rig.youtube.lyrics = [lyrics("夜に駆ける", "YOASOBI", plain=WORDS["song0000002"])]  # they come before these
+    rig.youtube.websites["netease"] = [lyrics("夜に駆ける", "YOASOBI", f"[00:00.00] 作词 : Ayase\n{netease}")]
+    rig.youtube.websites["kugou"] = [lyrics("Song", "No Thumb", f"[00:00.00]Song - No Thumb\n{kugou}")]
+    convert(rig, "song0000002", "nothumb0001")
+    assert [(t["status"], t["lyrics"]) for t in rig.queue.describe()] == [
+        ("ready", "netease_synced"),
+        ("ready", "kugou_synced"),
+    ]
+    assert lyrics_in(rig, 0) == (
+        netease,
+        [("沈むように 溶けてゆくように", 500), ("", 1000), ("二人だけの空が広がる夜に", 1250)],
+    )
+    assert lyrics_in(rig, 1) == (
+        kugou,
+        [("Она сказала: «До встречи, мой друг»", 500), ("너 때문에 많이도 울었어", 1250)],
+    )
+    for position in range(2):
+        id3 = ID3(rig.music / rig.track(position)["file"])
+        [words], [timed] = id3.getall("USLT"), id3.getall("SYLT")
+        assert (words.encoding, timed.encoding, timed.format, timed.type) == (Encoding.UTF8, Encoding.UTF8, 2, 1)
+    rig.close()
+    rig.open()
+    assert [t["lyrics"] for t in rig.queue.describe()] == ["netease_synced", "kugou_synced"]
+    # The search by hand finds the same.
+    assert rig.call("find_lyrics", track_id=rig.track(0)["id"])["result"]["kind"] == "netease_synced"
 
 
 @pytest.mark.parametrize("trouble", ["refuses", "too much", "hangs", "drips", "nonsense"])

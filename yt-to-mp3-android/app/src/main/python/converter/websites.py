@@ -1,4 +1,4 @@
-"""Ask other websites for the words of a song that LRCLIB doesn't have. None of them needs an account.
+"""Ask other websites for the lyrics of a song that LRCLIB doesn't have. None of them needs an account.
 
 They must never hold up the queue. So each one gets a few seconds per song, and is left alone for a while if it
 doesn't answer.
@@ -25,8 +25,9 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from .chinese import simplified
-from .names import Names, essentials, is_asian, is_same_song
-from .words import are_lyrics, clean_words
+from .lrc import stamp
+from .names import Names, essentials, is_asian, is_same_song, is_same_version
+from .words import are_lyrics, clean_words, times_of
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,14 @@ _SECONDS_PER_SONG = 8  # for everything one website is asked about a song
 _MOST_QUERIES = 3  # for one song
 _MOST_VERSIONS = 2  # of a song whose words are looked at
 _SAME_LENGTH = 1.5  # seconds of difference between copies of the same recording. Some are given without fractions
+
+# For times, a recording may be this much longer or shorter. Compared with LRCLIB, they were then less than 2 seconds
+# off for 168 of 183 songs. LRCLIB isn't always right either: of 93 songs that all three have, its times were the
+# only ones to differ for 4, those of NetEase for 6, and those of KuGou for 4.
+_LARGEST_DIFFERENCE = 2.5
+# "Song (演唱会Live版)" is from a concert, "Song (现场)" was recorded live.
+_LIVE_IN_CHINESE = re.compile("演唱会|晚会|音乐节|现场|(?<![a-z])live(?![a-z])", re.I)
+
 _PAUSE_SECONDS = 0.3  # between two requests to the same website
 _MOST_FAILURES = 2  # in a row
 _BREAK_SECONDS = 300
@@ -47,6 +56,7 @@ class WebsiteError(Exception):
 class Words:
     text: str
     note: str  # which song they are from, as far as the website says so
+    synced: bool = False  # whether the text is LRC, with times that fit the recording
 
 
 # Gets the answer to one question, a path and its query, or None if the website doesn't have it.
@@ -57,6 +67,7 @@ class Website:
     name: str
     address: str
     lyrics_address = ""  # if its lyrics are on another server than its songs
+    has_times = False  # whether it has any lyrics with times
 
     def __init__(self, app_version: str) -> None:
         self._agent = f"YT-to-MP3/{app_version} (personal Android app)"
@@ -66,7 +77,7 @@ class Website:
         self._break_ends = 0.0
 
     def find(self, guesses: list[Names], seconds: float, others: list[Names]) -> Words | None:
-        """The words of a recording of this length, or None if the website doesn't have it.
+        """The lyrics of a recording of this length, or None if the website doesn't have it.
 
         guesses: what the song may be called, best one first. others: what has turned up so far, but is another
         song. The music services add what they find, because lyrics.ovh can't tell similar names apart.
@@ -131,8 +142,10 @@ class _Recording:
 class _MusicService(Website):
     """A large music service from China that also has songs from elsewhere, and says which ones it has found.
 
-    Most of its lyrics have times. They are left out, because here only the words are wanted.
+    Most of its lyrics have times. They only count if they are for the same version, in the same length.
     """
+
+    has_times = True
 
     def _find(self, ask: Ask, queries: dict[Names, Names], seconds: float, others: list[Names]) -> Words | None:
         for query, song in queries.items():
@@ -141,12 +154,17 @@ class _MusicService(Website):
             if not versions and (versions := _with_artist_in_other_letters(found, song, seconds)):
                 warning = " Only the title and length could be compared, so check the words."
             others += [recording.names for recording in found if recording not in versions]
-            versions.sort(key=lambda recording: abs(recording.seconds - seconds))
+            in_time = [recording for recording in versions if _is_in_time(recording, song, seconds)]
+            versions.sort(key=lambda recording: (recording not in in_time, abs(recording.seconds - seconds)))
             for recording in versions[:_MOST_VERSIONS]:
                 names = recording.names
-                text = _words_below_heading(self._get_lyrics(ask, recording), names)
-                if are_lyrics(text) and not _is_in_other_letters(text, song.title):
-                    return Words(text, f"{self.name} lists it as “{names.title}” by {names.artist}.{warning}")
+                text = self._get_lyrics(ask, recording)
+                words = _words_below_heading(text, names)
+                if are_lyrics(words) and not _is_in_other_letters(words, song.title):
+                    note = f"{self.name} lists it as “{names.title}” by {names.artist}"
+                    if recording in in_time and (synced := _with_times(words, text, seconds)):
+                        return Words(synced, f"{note}.{warning}", synced=True)
+                    return Words(words, f"{note}, but has no times that fit this recording.{warning}")
         return None
 
     def _search(self, ask: Ask, words: str) -> list[_Recording]:
@@ -265,6 +283,25 @@ def _with_artist_in_other_letters(found: list[_Recording], song: Names, seconds:
 
     versions = list(filter(is_it, found))
     return versions if len({simplified(recording.names.artist) for recording in versions}) == 1 else []
+
+
+def _is_in_time(recording: _Recording, song: Names, seconds: float) -> bool:
+    """Whether the times of its lyrics can be right for a recording of the song with this length."""
+
+    def translated(title: str) -> str:
+        return _LIVE_IN_CHINESE.sub(" live ", simplified(title)).replace("伴奏", " karaoke ")
+
+    is_same = is_same_version(translated(recording.names.title), translated(song.title))
+    return is_same and abs(recording.seconds - seconds) <= _LARGEST_DIFFERENCE
+
+
+def _with_times(words: str, text: str, seconds: float) -> str:
+    """The cleaned words of this text as LRC. Empty if they have no times there, or some that can't be right."""
+    lines = times_of(words, text)
+    times = [time for time, line in lines if line]
+    if len(set(times)) < max(2, len(times) / 2) or times[-1] > 1000 * seconds:
+        return ""
+    return "\n".join(stamp(time) + line for time, line in lines)
 
 
 def _words_below_heading(text: str, names: Names) -> str:
