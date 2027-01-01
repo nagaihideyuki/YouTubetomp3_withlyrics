@@ -9,7 +9,7 @@ its title, artist, cover art and lyrics in `Music/YouTube`, where music players 
 
 You need Android 8 or newer on a 64-bit phone.
 
-1. Download [yt-to-mp3-1.3.apk](../yt-to-mp3-1.3.apk) on the phone and tap it.
+1. Download [yt-to-mp3-1.4.apk](../yt-to-mp3-1.4.apk) on the phone and tap it.
 2. Android asks whether the app you opened it with, such as Files or Chrome, may install apps. Allow it.
 3. If a warning says the app is unknown, look for “More details” and “Install anyway”.
 

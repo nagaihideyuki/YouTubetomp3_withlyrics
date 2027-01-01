@@ -20,8 +20,8 @@ android {
         applicationId = "local.yttomp3"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         ndk {
             // Phones are arm64. For an emulator on a PC, build with -Pabi=x86_64.
             abiFilters += (findProperty("abi") ?: "arm64-v8a").toString()
